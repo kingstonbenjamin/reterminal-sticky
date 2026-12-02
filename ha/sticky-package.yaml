@@ -20,7 +20,6 @@ input_boolean:
   sticky_show_timer: { name: "Sticky: show Kitchen timer" }
   sticky_show_wifi: { name: "Sticky: show Guest Wi-Fi" }
   sticky_show_play: { name: "Sticky: show Now playing" }
-  sticky_show_gold: { name: "Sticky: show Gold rate" }
   sticky_show_markets: { name: "Sticky: show Markets" }
 
 input_text:
@@ -29,9 +28,6 @@ input_text:
   sticky_forecast: { name: Sticky forecast, max: 255 }
   sticky_hourly: { name: Sticky hourly, max: 255 }
   sticky_reminders: { name: Sticky reminders, max: 255 }
-  # Gold page: "date|today|yesterday|week ago|month ago|year ago|year high|high date|year low|low date|second city|second city yesterday",
-  # prices per gram from your own price sensors (e.g. a Scrape sensor with state_class measurement, read from its statistics)
-  sticky_gold: { name: Sticky gold, max: 255 }
   # set by you
   sticky_wash_usual: { name: Sticky wash usual, max: 100, initial: 'mix|g_c_40|r_p_m_1400' }
   sticky_wash_last: { name: Sticky wash last, max: 100, initial: 'delicates_silk|g_c_30|r_p_m_800' }

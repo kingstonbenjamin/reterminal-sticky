@@ -40,9 +40,7 @@ esphome:
             S.tv_state = "playing"; S.tv_app = "Netflix"; S.tv_vol = 0.18;
             S.timer_run = true; S.timer_total_s = 900; S.timer_left_s = 582; S.timer_ring_at = "08:25";
             S.page_on[P_WIFI] = true;
-            S.gold = "2026-11-22|395.0|411.25|2026-11-20|433.5|453.75|456.0|594.5|2026-01-30|395.0|2026-11-22";  // example
             S.mk[0] = "SPY,739.05,732.92,722.29,755.72,681.53,0,Tue"; S.mk[1] = "VOO,679.33,672.84,663.91,694.81,626.58,0,Tue"; S.mk[2] = "QQQ,670.01,658.15,651.03,690.49,622.0,0,Tue"; S.mk[3] = "^NSEI,25551.2,25893.25,25819.25,23053.1,26032.2,1,Wed";  // example
-            S.gold_chn = "2026-11-22|11465.0|11510.0|2026-11-20|12615.0|13060.0|11630.0|16800.0|2026-01-29|11465.0|2026-11-22";  // example
             S.reminders = "Buy milk and eggs|Call plumber about guest bath|Pick up dry cleaning|Renew passport|Water the plants on the roof terrace|Book car service";
             float sets[6] = {24, 23, NAN, 25, 24, 25}, nows[6] = {25.5, 24, 27, 26, 28, 29};
             const char *fans[6] = {"auto", "low", "auto", "medium", "auto", "auto"};
@@ -191,21 +189,20 @@ interval:
       - lambda: |-
           using namespace sticky;
           // a tour of the screens for the README: landscape, then portrait. Glance pages below 20, 20+ Do screens, 40 alert
-          static const int land[27] = {P_TODAY, P_CAL, P_WX, P_FC, P_REM, P_HIST, P_YEAR, P_WORLD, P_LIFE, P_BIO, P_PLAY, P_TIMER,
-                                       P_WIFI, P_GH, P_GOLD, 41, 20 + D_TILES, 20 + D_ROOM, 20 + D_DOOR, 20 + D_DW1, 20 + D_VW2, 40, P_MARKETS,
+          static const int land[25] = {P_TODAY, P_CAL, P_WX, P_FC, P_REM, P_HIST, P_YEAR, P_WORLD, P_LIFE, P_BIO, P_PLAY, P_TIMER,
+                                       P_WIFI, P_GH, 20 + D_TILES, 20 + D_ROOM, 20 + D_DOOR, 20 + D_DW1, 20 + D_VW2, 40, P_MARKETS,
                                        20 + D_WASH, 20 + D_WW1, 20 + D_WW2, 20 + D_WW3};
-          static const int port[11] = {P_TODAY, P_CAL, P_WX, P_REM, P_GOLD, 41, 20 + D_TILES, 20 + D_ROOM, 20 + D_DW3, 20 + D_VAC, P_MARKETS};
-          int s = id(step) % 38;
-          bool is_land = s < 27;
+          static const int port[9] = {P_TODAY, P_CAL, P_WX, P_REM, 20 + D_TILES, 20 + D_ROOM, 20 + D_DW3, 20 + D_VAC, P_MARKETS};
+          int s = id(step) % 34;
+          bool is_land = s < 25;
           id(epd).set_rotation(is_land ? esphome::display::DISPLAY_ROTATION_0_DEGREES : esphome::display::DISPLAY_ROTATION_90_DEGREES);
-          int k = is_land ? land[s] : port[s - 27];
+          int k = is_land ? land[s] : port[s - 25];
           S.alert = false; S.asleep = false; S.do_mode = false; S.ha_lost_at = "";
           S.vwiz[0] = 2; S.vwiz[1] = 2; S.vwiz[2] = 1; S.vwiz[3] = 1;
           int64_t t = id(ha_time).now().timestamp;
           S.wx_at = t; S.gh_at = t;
           if (k == 40) { S.alert = true; S.alert_kind = "camera"; S.alert_title = "Person · Driveway"; S.alert_detail = "Seen at 18:42"; }
-          else if (k == 41) { S.page = P_GOLD; S.gold_show_chn = true; }
-          else if (k < 20) { S.page = k; S.gold_show_chn = false; }
+          else if (k < 20) { S.page = k; }
           else { S.do_mode = true; S.do_screen = k - 20; S.room = 0; }
           id(epd).update();
           if (is_land && k >= 20 + D_WASH && k <= 20 + D_WW3) {

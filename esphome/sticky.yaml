@@ -22,7 +22,6 @@ packages:
   page_timer: !include { file: packages/page.yaml, vars: { key: timer, page: P_TIMER, shown: "true" } }
   page_wifi: !include { file: packages/page.yaml, vars: { key: wifi, page: P_WIFI, shown: "false" } }
   page_play: !include { file: packages/page.yaml, vars: { key: play, page: P_PLAY, shown: "true" } }
-  page_gold: !include { file: packages/page.yaml, vars: { key: gold, page: P_GOLD, shown: "true" } }
   page_markets: !include { file: packages/page.yaml, vars: { key: markets, page: P_MARKETS, shown: "true" } }
 
 esphome:
@@ -578,16 +577,6 @@ text_sensor:
     entity_id: input_text.sticky_hourly
     internal: true
     on_value: [ lambda: "sticky::S.hourly = x; sticky::stamp(sticky::S.wx_at, id(ha_time).now()); if (sticky::S.page == sticky::P_WX) id(need_partial) = true;" ]
-  - platform: homeassistant
-    id: ha_gold
-    entity_id: input_text.sticky_gold
-    internal: true
-    on_value: [ lambda: "sticky::S.gold = x; if (sticky::S.page == sticky::P_GOLD) id(need_partial) = true;" ]
-  - platform: homeassistant
-    id: ha_gold_chn
-    entity_id: input_text.sticky_gold_chennai
-    internal: true
-    on_value: [ lambda: "sticky::S.gold_chn = x; if (sticky::S.page == sticky::P_GOLD) id(need_partial) = true;" ]
   - platform: homeassistant
     id: ha_mk0
     entity_id: sensor.market_spy

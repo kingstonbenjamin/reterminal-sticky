@@ -49,9 +49,11 @@ struct Pictures { esphome::image::Image *land = nullptr, *port = nullptr; };
 static Pictures PIC;
 
 // ---------- pages ----------
-enum Page { P_TODAY = 0, P_CAL, P_WX, P_FC, P_REM, P_TIMER, P_HIST, P_YEAR, P_WORLD, P_GH, P_LIFE, P_BIO, P_WIFI, P_PLAY, P_GOLD, P_MARKETS, P_COUNT };
+enum Page { P_TODAY = 0, P_CAL, P_WX, P_FC, P_REM, P_TIMER, P_HIST, P_YEAR, P_WORLD, P_GH, P_LIFE, P_BIO, P_WIFI, P_PLAY,
+                P_MARKETS, P_COUNT };
 static const char *PAGE_NAMES[P_COUNT] = {"Today", "Calendar", "Weather", "Forecast", "Reminders", "Timer", "History",
-                                          "Year", "World clock", "GitHub", "Life in weeks", "Biorhythm", "Wi-Fi", "Playing", "Gold", "Markets"};
+                                          "Year", "World clock", "GitHub", "Life in weeks", "Biorhythm", "Wi-Fi", "Playing",
+                                          "Markets"};
 
 // ---------- Do side (the AI button flips Glance <-> Do) ----------
 // D_PAGE shows one of the Glance pages inside Do, with a back arrow.
@@ -141,9 +143,7 @@ struct State {
   // Glance extras
   std::string hourly;   // "HH,t,h,w;..." next 12 hours
   std::string birth;    // "YYYY-MM-DD" from input_datetime.sticky_birth_date
-  std::string gold, gold_chn;  // input_text.sticky_gold / sticky_gold_chennai, see Gold below
   std::string mk[4];  // input_text-free: sensor.market_spy / voo / qqq / nifty, 'SYM,now,prev,1w,1m,1y,open,Day' (Markets page)
-  bool gold_show_chn = false;  // the gold page shows Chennai big after a tap on its box (until the next wake)
   std::string ha_lost_at;  // time Home Assistant went away, empty while connected
   int gh_total = -1, gh_days = 0, gh_first_dow = 0, gh_doy = -1;
   uint8_t gh_count[371] = {0}, gh_level[371] = {0};
@@ -247,7 +247,6 @@ inline bool page_available(int p) {
   if (!S.page_on[p]) return false;
   if (p == P_GH && !CFG.github) return false;
   if (p == P_PLAY) return playing();
-  if (p == P_GOLD) return S.gold.find('|') != std::string::npos;
   if (p == P_MARKETS) return S.mk[0].find(',') != std::string::npos || S.mk[1].find(',') != std::string::npos || S.mk[2].find(',') != std::string::npos || S.mk[3].find(',') != std::string::npos;
   // WHY: Glance skips Calendar and Reminders while they have nothing to show; their Do tiles still open them
   if (p == P_CAL || p == P_REM) return has_content(p);
@@ -2060,183 +2059,6 @@ inline void do_vw3(Display &it, const char *clk) {
   for (int k = 0; k < 4; k++) chip(it, rs[k], VAC_ROUTE[k][1], S.vwiz[3] == k);
 }
 
-// ---- Gold rate (22K per gram: Dubai in AED, Chennai in rupees) ----
-// Whole numbers only (decimals are hard to read on e-ink); changes are worked out from the exact prices.
-// One HA line per city: "date|today|last different price|its date|week ago|month ago|year ago|high|high date|low|low date"
-struct Gold { std::string date, lastd, hid, lod; float cur = NAN, last = NAN, wk = NAN, mo = NAN, yr = NAN, hi = NAN, lo = NAN; };
-inline Gold gold_parse(const std::string &line) {
-  Gold g;
-  auto f = split(line, '|');
-  if (f.size() < 11) return g;
-  auto num = [](const std::string &t) { return t.empty() ? NAN : (float) atof(t.c_str()); };
-  g.date = f[0]; g.cur = num(f[1]); g.last = num(f[2]); g.lastd = f[3]; g.wk = num(f[4]); g.mo = num(f[5]); g.yr = num(f[6]);
-  g.hi = num(f[7]); g.hid = f[8]; g.lo = num(f[9]); g.lod = f[10];
-  return g;
-}
-inline std::string gold_num(float v) {
-  if (std::isnan(v)) return "-";
-  // WHY: Indian digit grouping (11,465) for rupees; AED prices never reach 1,000 so they print plain
-  long n = lroundf(v);
-  std::string d = std::to_string(n), out;
-  int k = (int) d.size();
-  for (int i = 0; i < k; i++) { out += d[i]; int left = k - 1 - i; if (left > 0 && (left == 3 || (left > 3 && (left - 3) % 2 == 0))) out += ','; }
-  return out;
-}
-// "▲ +3", "▼ −38" or "0" for the change from ref to now; cur_sign puts ₹ after the sign
-inline std::string gold_chg(float now_v, float ref, bool arrow = true, const char *cur_sign = "") {
-  if (std::isnan(now_v) || std::isnan(ref)) return "-";
-  long d = lroundf(now_v - ref);
-  if (d == 0) return "0";
-  std::string s = arrow ? (d > 0 ? "▲ " : "▼ ") : "";
-  return s + (d > 0 ? "+" : "−") + cur_sign + gold_num((float) labs(d));
-}
-inline std::string gold_pct(float now_v, float ref) {
-  if (std::isnan(now_v) || std::isnan(ref) || ref == 0) return "-";
-  float p = (now_v - ref) / ref * 100.f;
-  long r = lroundf(fabsf(p));
-  if (r == 0) return "0%";
-  return std::string(p > 0 ? "▲ " : "▼ ") + std::to_string(r) + "%";
-}
-// days since 1970 for a "YYYY-MM-DD" date (-1 if it isn't one)
-inline long gold_days(const std::string &iso) {
-  if (iso.size() < 10) return -1;
-  int y = atoi(iso.substr(0, 4).c_str()), m = atoi(iso.substr(5, 2).c_str()), d = atoi(iso.substr(8, 2).c_str());
-  if (m < 1 || m > 12) return -1;
-  // WHY: the standard civil-date-to-day-number formula, so dates can be compared and weekdays found without a time library
-  y -= m <= 2;
-  long era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-}
-// "today", "3 Nov", or "Nov 2025" for a date in another year
-inline std::string gold_date(const std::string &iso, esphome::ESPTime now) {
-  if (iso.size() < 10) return "";
-  int y = atoi(iso.substr(0, 4).c_str()), m = atoi(iso.substr(5, 2).c_str()), d = atoi(iso.substr(8, 2).c_str());
-  static const char *MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  if (m < 1 || m > 12) return "";
-  char b[16];
-  if (now.is_valid() && y == now.year && m == now.month && d == now.day_of_month) return "today";
-  if (now.is_valid() && y != now.year) snprintf(b, sizeof(b), "%s %d", MON[m - 1], y);
-  else snprintf(b, sizeof(b), "%d %s", d, MON[m - 1]);
-  return b;
-}
-// "since yesterday", "since Fri" (last week), or "since 3 Nov": the last day the price was different
-inline std::string gold_since(const Gold &g, esphome::ESPTime now) {
-  long gap = gold_days(g.date) - gold_days(g.lastd);
-  if (gold_days(g.lastd) < 0 || gap <= 1) return "since yesterday";
-  if (gap <= 6) {
-    static const char *WD[7] = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};  // day 0 (1 Jan 1970) was a Thursday
-    return std::string("since ") + WD[gold_days(g.lastd) % 7];
-  }
-  return "since " + gold_date(g.lastd, now);
-}
-// The small box for the other city; tapping it swaps the cities
-inline Rect gold_box(int W, int H) {
-  return W > H ? Rect{W - 24 - 236, STRIP + 12, 236, 122} : Rect{24, STRIP + 166, W - 48, 100};
-}
-// 12-month ruler from low to high with a pointer at today
-inline void gold_ruler(Display &it, int x, int y, int w, const Gold &g) {
-  const int h = 22;
-  box(it, x, y, w, h, 3);
-  for (int i = x + 6; i < x + w - 4; i += 7) it.filled_rectangle(i, y + 4, 2, h - 8, INK);
-  if (std::isnan(g.hi) || std::isnan(g.lo) || std::isnan(g.cur)) return;
-  float f = g.hi > g.lo ? (g.cur - g.lo) / (g.hi - g.lo) : 1.f;
-  int px = x + 3 + (int) ((w - 6) * std::max(0.f, std::min(1.f, f)));
-  it.filled_rectangle(px - 3, y - 8, 6, h + 16, INK);
-  it.filled_triangle(px - 13, y + h + 26, px + 13, y + h + 26, px, y + h + 9, INK);
-}
-inline void page_gold(Display &it, const char *clk, esphome::ESPTime now) {
-  const int W = it.get_width(), H = it.get_height();
-  const bool L = W > H;
-  // the big part is Dubai, or Chennai after a tap on the small box
-  const bool chn = S.gold_show_chn && S.gold_chn.find('|') != std::string::npos;
-  Gold g = gold_parse(chn ? S.gold_chn : S.gold), o = gold_parse(chn ? S.gold : S.gold_chn);
-  const char *rs = chn ? "₹" : "";
-  // the tag shows when HA's line is from an earlier day (the site or the HA automation stopped)
-  int64_t old_s = 0;
-  if (now.is_valid() && g.date.size() >= 10) {
-    char today[12];
-    now.strftime(today, sizeof(today), "%Y-%m-%d");
-    if (g.date < today) old_s = 86400;
-  }
-  page_strip(it, clk, chn ? "GOLD 22K · CHENNAI" : "GOLD 22K", P_GOLD, old_s);
-  std::string cur = gold_num(g.cur), chg = gold_chg(g.cur, g.last, true, rs);
-  if (chg == "0") chg = "no change";
-  std::string since = gold_since(g, now);
-  const char *unit = chn ? "TODAY · CHENNAI · RUPEES PER GRAM" : "TODAY · DUBAI · AED PER GRAM";
-  struct Row { const char *label; float ref; std::string when; };
-  Row rows[4] = {{"1 week ago", g.wk, ""}, {"1 month ago", g.mo, ""}, {"1 year ago", g.yr, ""}, {"Year high", g.hi, gold_date(g.hid, now)}};
-  // small box: the other city
-  std::string o_name = chn ? "DUBAI 22K" : "CHENNAI 22K";
-  std::string o_price = chn ? "AED " + gold_num(o.cur) : "₹" + gold_num(o.cur);
-  std::string o_line;
-  if (!std::isnan(o.cur) && !std::isnan(o.last)) {
-    long d = lroundf(o.cur - o.last);
-    o_line = d == 0 ? "no change" : std::string(d > 0 ? "▲ " : "▼ ") + (chn ? "" : "₹") + gold_num((float) labs(d)) + " " + gold_since(o, now);
-  }
-  Rect b = gold_box(W, H);
-  if (L) {
-    it.print(24, STRIP + 8, F.sm, INK, TextAlign::TOP_LEFT, unit);
-    it.print(16, STRIP + 18, F.huge, INK, TextAlign::TOP_LEFT, cur.c_str());
-    int cx = 16 + text_w(it, F.huge, cur) + 22;
-    print_fit(it, cx, STRIP + 46, b.x - cx - 10, TextAlign::TOP_LEFT, INK, chg, {F.mid, F.lbl});
-    print_fit(it, cx + 2, STRIP + 100, b.x - cx - 10, TextAlign::TOP_LEFT, INK, since, {F.sm});
-    box(it, b.x, b.y, b.w, b.h, 3);
-    it.print(b.x + 14, b.y + 10, F.sm, INK, TextAlign::TOP_LEFT, o_name.c_str());
-    print_fit(it, b.x + 14, b.y + 32, b.w - 28, TextAlign::TOP_LEFT, INK, o_price, {F.mid, F.lbl});
-    print_fit(it, b.x + 14, b.y + 84, b.w - 28, TextAlign::TOP_LEFT, INK, o_line, {F.lbl, F.sm});
-    // year range
-    const int ry = STRIP + 168;
-    it.print(24, ry - 4, F.sm, INK, TextAlign::TOP_LEFT, "YEAR LOW");
-    it.print(24, ry + 16, F.lbl, INK, TextAlign::TOP_LEFT, gold_num(g.lo).c_str());
-    it.print(W - 24, ry - 4, F.sm, INK, TextAlign::TOP_RIGHT, "YEAR HIGH");
-    it.print(W - 24, ry + 16, F.lbl, INK, TextAlign::TOP_RIGHT, gold_num(g.hi).c_str());
-    gold_ruler(it, 132, ry + 8, W - 264, g);
-    // then and now
-    const int y0 = STRIP + 236, rh = (H - y0) / 4;
-    for (int i = 0; i < 4; i++) {
-      int y = y0 + i * rh;
-      dotline(it, 24, y, W - 48);
-      std::string lab = rows[i].label;
-      if (!rows[i].when.empty()) lab += " · " + rows[i].when;
-      print_fit(it, 24, y + rh / 2 + 2, 280, TextAlign::CENTER_LEFT, INK, lab, {F.txt, F.sm});
-      it.print(450, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_num(rows[i].ref).c_str());
-      it.print(620, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_chg(g.cur, rows[i].ref, false).c_str());
-      it.print(W - 24, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_pct(g.cur, rows[i].ref).c_str());
-    }
-  } else {
-    it.print(24, STRIP + 10, F.sm, INK, TextAlign::TOP_LEFT, chn ? "TODAY · CHENNAI · RS/GRAM" : "TODAY · DUBAI · AED/GRAM");
-    it.print(16, STRIP + 22, F.huge, INK, TextAlign::TOP_LEFT, cur.c_str());
-    int cx = 16 + text_w(it, F.huge, cur) + 20;
-    print_fit(it, cx, STRIP + 52, W - cx - 12, TextAlign::TOP_LEFT, INK, chg, {F.mid, F.lbl, F.sm});
-    print_fit(it, cx + 2, STRIP + 106, W - cx - 12, TextAlign::TOP_LEFT, INK, since, {F.sm});
-    box(it, b.x, b.y, b.w, b.h, 3);
-    it.print(b.x + 14, b.y + 10, F.sm, INK, TextAlign::TOP_LEFT, o_name.c_str());
-    it.print(b.x + 14, b.y + 36, F.mid, INK, TextAlign::TOP_LEFT, o_price.c_str());
-    int chx = b.x + 14 + text_w(it, F.mid, o_price) + 18;
-    print_fit(it, chx, b.y + 50, b.x + b.w - 14 - chx, TextAlign::TOP_LEFT, INK, o_line, {F.lbl, F.sm});
-    // year range
-    const int ry = STRIP + 282;
-    it.print(24, ry, F.sm, INK, TextAlign::TOP_LEFT, "12-MONTH RANGE");
-    gold_ruler(it, 24, ry + 34, W - 48, g);
-    it.print(24, ry + 84, F.lbl, INK, TextAlign::TOP_LEFT, ("Low " + gold_num(g.lo)).c_str());
-    it.print(24, ry + 116, F.sm, INK, TextAlign::TOP_LEFT, gold_date(g.lod, now).c_str());
-    it.print(W - 24, ry + 84, F.lbl, INK, TextAlign::TOP_RIGHT, ("High " + gold_num(g.hi)).c_str());
-    it.print(W - 24, ry + 116, F.sm, INK, TextAlign::TOP_RIGHT, gold_date(g.hid, now).c_str());
-    // then and now
-    const int y0 = STRIP + 430, rh = (H - y0) / 4;
-    for (int i = 0; i < 4; i++) {
-      int y = y0 + i * rh;
-      dotline(it, 24, y, W - 48);
-      std::string lab = rows[i].label;
-      if (!rows[i].when.empty()) lab += " · " + rows[i].when;
-      it.print(24, y + 6, F.sm, INK, TextAlign::TOP_LEFT, lab.c_str());
-      it.print(24, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_LEFT, gold_num(rows[i].ref).c_str());
-      it.print(310, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_RIGHT, gold_chg(g.cur, rows[i].ref, false).c_str());
-      it.print(W - 24, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_RIGHT, gold_pct(g.cur, rows[i].ref).c_str());
-    }
-  }
-}
-
 
 // ---- Markets (SPY, VOO, QQQ, Nifty 50): price, today in a box, then 1 week / 1 month / 1 year ----
 struct Mk { std::string name, day; float now = NAN, prev = NAN, wk = NAN, mo = NAN, yr = NAN; bool open = false, ok = false, india = false; };
@@ -2338,7 +2160,6 @@ inline void draw_page(Display &it, int page, const char *clk, esphome::ESPTime n
     case P_TIMER: page_timer(it, clk); break;
     case P_WIFI: page_wifi(it, clk, qr, guest_ssid); break;
     case P_PLAY: page_playing(it, clk); break;
-    case P_GOLD: page_gold(it, clk, now); break;
     case P_MARKETS: page_markets(it, clk); break;
     default: page_today(it, now); break;
   }
@@ -2523,7 +2344,6 @@ inline Tap ha(const char *what, const std::string &target = "", const std::strin
 }
 // taps that work on a page wherever it is shown (Glance, or inside Do)
 inline bool page_tap(int page, int x, int y, int W, int H, Tap &t) {
-  if (page == P_GOLD && gold_box(W, H).hit(x, y)) { S.gold_show_chn = !S.gold_show_chn; t.kind = 1; return true; }
   if (page == P_TIMER)
     for (auto &p : timer_pads(W, H)) if (p.first.hit(x, y)) { t.kind = 4; t.value = p.second; return true; }
   if (page == P_PLAY)
@@ -2802,7 +2622,7 @@ inline std::string *saved_strings(int i) {
                       &S.tv_title, &S.sb_state, &S.alert_kind, &S.alert_title, &S.alert_detail, &S.reminders,
                       &S.dish_door, &S.dish_selected, &S.vac_last, &S.hourly, &S.birth,
                       // kept too, so the first picture after a wake is complete before HA answers
-                      &S.gold, &S.gold_chn, &S.ac_fan[0], &S.ac_fan[1], &S.ac_fan[2], &S.ac_fan[3], &S.ac_fan[4],
+                      &S.ac_fan[0], &S.ac_fan[1], &S.ac_fan[2], &S.ac_fan[3], &S.ac_fan[4],
                       &S.ac_fan[5], &S.dish_opt[0], &S.dish_opt[1], &S.dish_opt[2], &S.dish_opt[3], &S.dish_opt[4],
                       // last on purpose: if the text ever fills up, only these are cut
                       &S.mk[0], &S.mk[1], &S.mk[2], &S.mk[3]};
