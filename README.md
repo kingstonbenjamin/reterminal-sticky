@@ -95,6 +95,8 @@ cp example-home.yaml my-home.yaml           # your entities, rooms, cities, time
 cp secrets.example.yaml secrets.yaml        # Wi-Fi, API key, OTA password
 python3 art/build_history.py                # builds history_data.h (downloads 366 Wikipedia pages once)
 ```
+In `secrets.yaml`, replace the `api_key` placeholder with a valid base64 key (the placeholder is not valid base64 and the build fails). Make one with `openssl rand -base64 32`.
+
 `my-home.yaml` and `secrets.yaml` are git-ignored. Up to 6 ACs and 5 cities; city time zones are POSIX strings (the comments show examples). For the history page you can pick your own topics: copy `art/history_topics.example.json` to `art/history_topics.json` and change it. If you don't want history at all, run `python3 art/build_history.py --empty`.
 
 ### 4. Build and flash
