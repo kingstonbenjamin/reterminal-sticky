@@ -49,20 +49,21 @@ struct Pictures { esphome::image::Image *land = nullptr, *port = nullptr; };
 static Pictures PIC;
 
 // ---------- pages ----------
-enum Page { P_TODAY = 0, P_CAL, P_WX, P_FC, P_REM, P_TIMER, P_HIST, P_YEAR, P_WORLD, P_GH, P_LIFE, P_BIO, P_WIFI, P_PLAY, P_COUNT };
+enum Page { P_TODAY = 0, P_CAL, P_WX, P_FC, P_REM, P_TIMER, P_HIST, P_YEAR, P_WORLD, P_GH, P_LIFE, P_BIO, P_WIFI, P_PLAY, P_GOLD, P_MARKETS, P_COUNT };
 static const char *PAGE_NAMES[P_COUNT] = {"Today", "Calendar", "Weather", "Forecast", "Reminders", "Timer", "History",
-                                          "Year", "World clock", "GitHub", "Life in weeks", "Biorhythm", "Wi-Fi", "Playing"};
+                                          "Year", "World clock", "GitHub", "Life in weeks", "Biorhythm", "Wi-Fi", "Playing", "Gold", "Markets"};
 
 // ---------- Do side (the AI button flips Glance <-> Do) ----------
 // D_PAGE shows one of the Glance pages inside Do, with a back arrow.
-// D_DW1..3 are the dishwasher wizard: program, options, start time.
-enum DoScreen { D_TILES = 0, D_HOME, D_ROOM, D_DOOR, D_VAC, D_DISH, D_DW1, D_DW2, D_DW3, D_VW1, D_VW2, D_VW3, D_PAGE };
+// D_DW1..3 are the dishwasher wizard: program, options, start time. D_WW1..3 are the washer wizard: program, temperature + spin, start.
+enum DoScreen { D_TILES = 0, D_HOME, D_ROOM, D_DOOR, D_VAC, D_DISH, D_DW1, D_DW2, D_DW3, D_VW1, D_VW2, D_VW3, D_PAGE, D_WASH, D_WW1, D_WW2, D_WW3 };
 static const char *DO_NAMES[] = {"Tiles", "Home", "AC room", "Door", "Vacuum", "Dishwasher", "Dishwasher program",
-                                 "Dishwasher options", "Dishwasher start", "Vacuum mode", "Vacuum power", "Vacuum start", "Page"};
+                                 "Dishwasher options", "Dishwasher start", "Vacuum mode", "Vacuum power", "Vacuum start", "Page", "Washer", "Washer program",
+                                 "Washer settings", "Washer start"};
 
 // ---------- state fed from Home Assistant and the device ----------
 struct State {
-  bool page_on[P_COUNT] = {true, true, true, true, true, true, true, true, true, true, true, true, false, true};
+  bool page_on[P_COUNT] = {true, true, true, true, true, true, true, true, true, true, true, true, false, true, true};
   int page = P_TODAY;
 
   // Do side
@@ -71,6 +72,8 @@ struct State {
   int do_page = P_TODAY;  // the page shown when do_screen == D_PAGE
   int room = 0;           // AC room open in D_ROOM
   std::string wiz_prog;   // dishwasher program picked in the wizard
+  int ww_prog = 0, ww_temp = 2, ww_spin = 3, ww_page = 0;  // washer wizard: program, temperature, spin (indexes), program page
+  bool wash_stop_armed = false;                          // first tap on Stop arms it, the second stops
   int vwiz[4] = {3, 1, 1, 1};  // vacuum wizard: mode, suction, mop wetness, route (index into VAC_* lists)
 
   // device
@@ -102,6 +105,10 @@ struct State {
   bool dish_remote = false;
   std::string dish_opt[5];  // "on", "off" or "unavailable"
   float dish_prog = NAN, wash_prog = NAN;
+  std::string wash_door;
+  bool wash_remote = false;
+  // "program|temperature|spin", e.g. "mix|g_c_40|r_p_m_1400"; set in HA (input_text.sticky_wash_usual / _last)
+  std::string wash_usual = "mix|g_c_40|r_p_m_1400", wash_last = "delicates_silk|g_c_30|r_p_m_800";
 
   // media
   std::string tv_state, tv_app, tv_title, sb_state;
@@ -134,6 +141,9 @@ struct State {
   // Glance extras
   std::string hourly;   // "HH,t,h,w;..." next 12 hours
   std::string birth;    // "YYYY-MM-DD" from input_datetime.sticky_birth_date
+  std::string gold, gold_chn;  // input_text.sticky_gold / sticky_gold_chennai, see Gold below
+  std::string mk[4];  // input_text-free: sensor.market_spy / voo / qqq / nifty, 'SYM,now,prev,1w,1m,1y,open,Day' (Markets page)
+  bool gold_show_chn = false;  // the gold page shows Chennai big after a tap on its box (until the next wake)
   std::string ha_lost_at;  // time Home Assistant went away, empty while connected
   int gh_total = -1, gh_days = 0, gh_first_dow = 0, gh_doy = -1;
   uint8_t gh_count[371] = {0}, gh_level[371] = {0};
@@ -186,6 +196,35 @@ inline const char *dish_prog_name(const std::string &id) {
   for (auto &p : DISH_PROGS) if (id == p[0]) return p[1];
   return "Eco 50";
 }
+// Washer (Home Connect): short ids (HA's "Sticky: do" script adds the long prefix), 11 on page 1, 6 on page 2
+static const char *WASH_PROGS[17][2] = {
+    {"cotton", "Cotton"}, {"easy_care", "Easy care"}, {"mix", "Mix"}, {"wool", "Wool"}, {"delicates_silk", "Delicates"},
+    {"dark_wash", "Dark wash"}, {"sport_fitness", "Sport"}, {"towels", "Towels"}, {"shirts_blouses", "Shirts"},
+    {"sensitive", "Sensitive"}, {"super_153045_super_1530", "Super 15-45"},
+    {"curtains", "Curtains"}, {"sport_shoes", "Sport shoes"}, {"outdoor", "Outdoor"}, {"plush_toy", "Plush toy"},
+    {"down_duvet_duvet", "Down duvet"}, {"drum_clean", "Drum clean"}};
+static const char *WASH_TEMPS[5][2] = {{"cold", "Cold"}, {"g_c_20", "20°"}, {"g_c_30", "30°"}, {"g_c_40", "40°"}, {"g_c_60", "60°"}};
+static const char *WASH_SPINS[6][2] = {{"off", "Off"}, {"r_p_m_400", "400"}, {"r_p_m_600", "600"}, {"r_p_m_800", "800"}, {"r_p_m_1000", "1000"}, {"r_p_m_1400", "1400"}};
+// "mix|g_c_40|r_p_m_1400" -> three parts (missing parts stay empty)
+inline void wash_split(const std::string &spec, std::string &p, std::string &t, std::string &sp) {
+  size_t a = spec.find('|'), b = a == std::string::npos ? a : spec.find('|', a + 1);
+  p = spec.substr(0, a);
+  t = a == std::string::npos ? "" : spec.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+  sp = b == std::string::npos ? "" : spec.substr(b + 1);
+}
+inline int wash_index(const char *(*list)[2], int n, const std::string &id) {
+  for (int i = 0; i < n; i++) if (id == list[i][0]) return i;
+  return -1;
+}
+inline std::string wash_label(const std::string &spec, bool unit = true) {
+  std::string p, t, sp;
+  wash_split(spec, p, t, sp);
+  int ip = wash_index(WASH_PROGS, 17, p), it_ = wash_index(WASH_TEMPS, 5, t), is = wash_index(WASH_SPINS, 6, sp);
+  std::string out = ip >= 0 ? WASH_PROGS[ip][0 + 1] : "Wash";
+  if (it_ >= 0) out += std::string(" · ") + WASH_TEMPS[it_][1];
+  if (is >= 0) out += is == 0 ? std::string(" · no spin") : std::string(" · ") + WASH_SPINS[is][1] + (unit ? " rpm" : "");
+  return out;
+}
 
 // ---------- small helpers ----------
 inline bool is_on_ac(const std::string &s) { return !s.empty() && s != "off" && s != "unavailable" && s != "unknown"; }
@@ -198,13 +237,20 @@ inline bool playing() {
   auto act = [](const std::string &s) { return s == "playing" || s == "paused" || s == "on" || s == "idle"; };
   return act(S.tv_state) || act(S.sb_state);
 }
+// Calendar and Reminders are left out (Glance pages and Do tiles) while they have nothing to show
+inline bool has_content(int p) {
+  if (p == P_CAL) return S.agenda.find('|') != std::string::npos;
+  if (p == P_REM) return !(S.reminders.empty() || S.reminders == "none" || S.reminders == "unknown" || S.reminders == "unavailable");
+  return true;
+}
 inline bool page_available(int p) {
   if (!S.page_on[p]) return false;
   if (p == P_GH && !CFG.github) return false;
   if (p == P_PLAY) return playing();
+  if (p == P_GOLD) return S.gold.find('|') != std::string::npos;
+  if (p == P_MARKETS) return S.mk[0].find(',') != std::string::npos || S.mk[1].find(',') != std::string::npos || S.mk[2].find(',') != std::string::npos || S.mk[3].find(',') != std::string::npos;
   // WHY: Glance skips Calendar and Reminders while they have nothing to show; their Do tiles still open them
-  if (p == P_CAL) return S.agenda.find('|') != std::string::npos;
-  if (p == P_REM) return !(S.reminders.empty() || S.reminders == "none" || S.reminders == "unknown" || S.reminders == "unavailable");
+  if (p == P_CAL || p == P_REM) return has_content(p);
   return true;
 }
 inline int next_page(int from, int dir) {
@@ -1034,7 +1080,11 @@ inline void bigbtn(Display &it, const Rect &r, const char *icon, const char *lab
   Color c = dark ? PAPER : INK;
   int tx = r.x + 16;
   if (icon) { it.print(tx, r.y + r.h / 2, F.icon, c, TextAlign::CENTER_LEFT, icon); tx += 54; }
-  if (sub && *sub) {
+  if (sub && *sub && r.h < 90) {
+    // WHY: the Home side column holds five buttons now (washer added), too short for the normal two lines
+    it.print(tx, r.y + 6, F.lbl, c, TextAlign::TOP_LEFT, label);
+    it.print(tx, r.y + r.h - 6, F.sm, c, TextAlign::BOTTOM_LEFT, sub);
+  } else if (sub && *sub) {
     it.print(tx, r.y + r.h / 2 - 2, F.lbl, c, TextAlign::BOTTOM_LEFT, label);
     it.print(tx, r.y + r.h / 2 + 4, F.txt, c, TextAlign::TOP_LEFT, sub);
   } else {
@@ -1076,6 +1126,17 @@ inline std::string dish_state_name() {
   if (s.empty() || s == "unknown" || s == "unavailable") return "Not connected";
   return title_case(s);
 }
+inline std::string wash_state_name() {
+  const std::string &s = S.wash_state;
+  if (s == "run") return "Running";
+  if (s == "delayedstart") return "Waiting to start";
+  if (s == "ready") return "Ready";
+  if (s == "finished") return "Finished";
+  if (s.empty() || s == "unknown" || s == "unavailable") return "Not connected";
+  return title_case(s);
+}
+inline bool wash_running() { return S.wash_state == "run" || S.wash_state == "delayedstart" || S.wash_state == "pause"; }
+inline bool wash_can_start() { return S.wash_state == "ready" && S.wash_remote; }
 // "2026-11-18T19:31:47+00:00" -> "today 23:31" / "yesterday" / "3 days ago"
 inline std::string ago_text(const std::string &iso, esphome::ESPTime now) {
   int64_t t = iso_to_epoch(iso);
@@ -1133,6 +1194,12 @@ inline void page_reminders(Display &it, const char *clk) {
 struct TileDef { const char *name; int page; };  // page -1 = Home controls
 static const TileDef TILES[8] = {{"Today", P_TODAY}, {"Calendar", P_CAL}, {"Weather", P_WX}, {"Reminders", P_REM},
                                  {"Timer", P_TIMER}, {"Home", -1}, {"Guest Wi-Fi", P_WIFI}, {"Playing", P_PLAY}};
+// The tiles shown, as indexes into TILES (empty Calendar / Reminders left out)
+inline std::vector<int> tile_list() {
+  std::vector<int> v;
+  for (int i = 0; i < 8; i++) if (TILES[i].page < 0 || has_content(TILES[i].page)) v.push_back(i);
+  return v;
+}
 inline std::vector<Rect> tile_rects(int W, int H) {
   bool L = W > H;
   return grid(16, STRIP + 16, W - 32, H - STRIP - 32, L ? 4 : 2, L ? 2 : 4, 12, 8);
@@ -1141,10 +1208,11 @@ inline void do_tiles(Display &it, const char *clk, esphome::ESPTime now) {
   const int W = it.get_width(), H = it.get_height();
   strip(it, clk, true, "DO");
   auto rs = tile_rects(W, H);
+  auto tl = tile_list();
   char sub[24];
-  for (int i = 0; i < 8; i++) {
-    const Rect &r = rs[i];
-    const TileDef &t = TILES[i];
+  for (int k = 0; k < (int) tl.size(); k++) {
+    const Rect &r = rs[k];
+    const TileDef &t = TILES[tl[k]];
     bool home = t.page < 0, dim = t.page == P_PLAY && !playing();
     const char *ic = I_CLOCK;
     sub[0] = 0;
@@ -1169,7 +1237,7 @@ inline void do_tiles(Display &it, const char *clk, esphome::ESPTime now) {
 }
 
 // ---------- Do: Home controls ----------
-// ids: 0-5 AC rooms, 10 all off, 11 door, 12 vacuum, 13 dishwasher
+// ids: 0-5 AC rooms, 10 all off, 11 door, 12 vacuum, 13 dishwasher, 14 washer
 inline std::vector<std::pair<Rect, int>> home_rects(int W, int H) {
   std::vector<std::pair<Rect, int>> v;
   bool L = W > H;
@@ -1178,8 +1246,8 @@ inline std::vector<std::pair<Rect, int>> home_rects(int W, int H) {
   else { aw = W - 28; ah = H - STRIP - 28 - 220 - 12; sx = x0; sy = y0 + ah + 12; sw = aw; sh = 220; }
   auto ac = grid(x0, y0, aw, ah, L ? 3 : 2, L ? 2 : 3, 10, 6);
   for (int i = 0; i < CFG.ac_count; i++) v.push_back({ac[i], i});
-  auto sd = grid(sx, sy, sw, sh, L ? 1 : 2, L ? 4 : 2, 10, 4);
-  for (int i = 0; i < 4; i++) v.push_back({sd[i], 10 + i});
+  auto sd = grid(sx, sy, sw, sh, L ? 1 : 2, L ? 5 : 3, 10, 5);
+  for (int i = 0; i < 5; i++) v.push_back({sd[i], 10 + i});
   return v;
 }
 inline void do_home(Display &it, const char *clk) {
@@ -1211,6 +1279,7 @@ inline void do_home(Display &it, const char *clk) {
         bigbtn(it, r, I_VACUUM, "Vacuum", fit(s, 12).c_str(), false);
       } break;
       case 13: bigbtn(it, r, I_DISH, "Dishwasher", fit(dish_state_name(), 16).c_str(), false); break;
+      case 14: bigbtn(it, r, I_WASH, "Washer", fit(wash_state_name(), 16).c_str(), false); break;
     }
   }
 }
@@ -1392,6 +1461,102 @@ inline void do_dw3(Display &it, const char *clk) {
   it.print(22, STRIP + 68, F.txt, INK, TextAlign::TOP_LEFT, S.dish_remote ? "Pick when it starts" : "Press remote start on the dishwasher first");
   auto rs = dw_when_rects(W, H);
   for (int i = 0; i < 4; i++) chip(it, rs[i], DISH_WHEN[i][1], i == 0);
+}
+
+// ---------- Do: washer (info on one side, 3 buttons on the other) and its wizard ----------
+inline void do_wash(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  strip(it, clk, true, "WASHER");
+  int x = 22, y = STRIP + 16;
+  const int iw = W > H ? W / 2 - 50 : W - 44;
+  print_fit(it, x, y, W > H ? W / 2 - 40 : W - 44, TextAlign::TOP_LEFT, INK, wash_state_name(), {F.big, F.mid});
+  std::string door = S.wash_door == "open" ? "Door open" : S.wash_door == "closed" ? "Door closed" : S.wash_door == "locked" ? "Door locked" : "";
+  it.print(x, y + 84, F.txt, INK, TextAlign::TOP_LEFT, door.c_str());
+  if (wash_running()) {
+    std::string fin = iso_to_local_hhmm(S.wash_finish);
+    if (!fin.empty()) it.print(x, y + 122, F.txt, INK, TextAlign::TOP_LEFT, ("Done about " + fin).c_str());
+    bar(it, x, y + 162, iw, 22, std::isnan(S.wash_prog) ? NAN : S.wash_prog / 100.f);
+  } else if (S.wash_state == "finished") {
+    it.print(x, y + 122, F.txtb, INK, TextAlign::TOP_LEFT, "Open the door,");
+    it.print(x, y + 158, F.txtb, INK, TextAlign::TOP_LEFT, "then it is ready");
+  } else if (!S.wash_remote) {
+    it.print(x, y + 122, F.txtb, INK, TextAlign::TOP_LEFT, "Press remote start");
+    it.print(x, y + 158, F.txtb, INK, TextAlign::TOP_LEFT, "on the washer first");
+  } else {
+    it.print(x, y + 122, F.txt, INK, TextAlign::TOP_LEFT, "Remote start is on");
+    dotline(it, x, y + 166, iw);
+    it.print(x, y + 184, F.txt, INK, TextAlign::TOP_LEFT, clip(it, F.txt, "Usual: " + wash_label(S.wash_usual), iw).c_str());
+  }
+  auto bs = three_btns(W, H);
+  if (wash_running()) {
+    bigbtn(it, bs[0], I_PAUSE, S.wash_state == "pause" ? "Resume" : "Pause", nullptr, false);
+    bigbtn(it, bs[1], I_STOP, S.wash_stop_armed ? "Tap again to stop" : "Stop", S.wash_stop_armed ? nullptr : "asks first", true);
+  } else {
+    bool ok = wash_can_start();
+    bigbtn(it, bs[0], I_PLAY, "Start usual", wash_label(S.wash_usual, false).c_str(), ok);
+    bigbtn(it, bs[1], I_PLAY, "Same as last", wash_label(S.wash_last, false).c_str(), false);
+    bigbtn(it, bs[2], I_TUNE, "Choose", "program, temp, spin", false);
+  }
+}
+// page 1 shows programs 0-10 and More; page 2 shows 11-16 and Back (cell 11 / cell 6)
+inline std::vector<Rect> ww_prog_rects(int W, int H) {
+  return W > H ? grid(M, STRIP + M, W - 2 * M, H - STRIP - 2 * M, 4, 3, GAP, 12) : grid(M, STRIP + M, W - 2 * M, H - STRIP - 2 * M, 2, 6, GAP, 12);
+}
+inline void do_ww1(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  strip(it, clk, true, "PROGRAM", 0, 3);
+  auto rs = ww_prog_rects(W, H);
+  if (S.ww_page == 0) {
+    for (int i = 0; i < 11; i++) chip(it, rs[i], WASH_PROGS[i][1], i == S.ww_prog);
+    chip(it, rs[11], "More >", false, true);
+  } else {
+    for (int i = 0; i < 6; i++) chip(it, rs[i], WASH_PROGS[11 + i][1], 11 + i == S.ww_prog);
+    chip(it, rs[6], "< Back", false, true);
+  }
+}
+// temperature (which 0) and spin (which 1) as 3-column grids, with a label above each
+inline std::vector<Rect> ww2_rects(int W, int H, int which, int &label_y) {
+  const int labelh = 34, ax = M, ay = STRIP + M;
+  const int aw = W > H ? W - 2 * M - NEXT_W - 12 : W - 2 * M;
+  const int ah = W > H ? H - STRIP - 2 * M : H - STRIP - 2 * M - NEXT_H - 12;
+  const int gh = (ah - 2 * labelh - 8) / 2;
+  label_y = ay + (which ? labelh + gh + 8 : 0);
+  return grid(ax, label_y + labelh, aw, gh, 3, 2, 8, which ? 6 : 5);
+}
+inline void do_ww2(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  std::string title = WASH_PROGS[S.ww_prog][1];
+  for (auto &c : title) c = toupper(c);
+  strip(it, clk, true, title.c_str(), 1, 3);
+  int ly;
+  auto tr = ww2_rects(W, H, 0, ly);
+  it.print(M, ly + 17, F.lbl, INK, TextAlign::CENTER_LEFT, "TEMPERATURE");
+  for (int i = 0; i < 5; i++) chip(it, tr[i], WASH_TEMPS[i][1], i == S.ww_temp);
+  auto sr = ww2_rects(W, H, 1, ly);
+  it.print(M, ly + 17, F.lbl, INK, TextAlign::CENTER_LEFT, "SPIN SPEED");
+  for (int i = 0; i < 6; i++) chip(it, sr[i], WASH_SPINS[i][1], i == S.ww_spin);
+  next_btn(it, W, H);
+}
+inline std::string ww_spec() {
+  return std::string(WASH_PROGS[S.ww_prog][0]) + "|" + WASH_TEMPS[S.ww_temp][0] + "|" + WASH_SPINS[S.ww_spin][0];
+}
+inline void do_ww3(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  strip(it, clk, true, "START", 2, 3);
+  print_fit(it, 22, STRIP + 16, W - 44 - (W > H ? NEXT_W + 12 : 0), TextAlign::TOP_LEFT, INK, WASH_PROGS[S.ww_prog][1], {F.big, F.mid});
+  std::string t = WASH_TEMPS[S.ww_temp][1], sp = S.ww_spin == 0 ? std::string("No spin") : std::string(WASH_SPINS[S.ww_spin][1]) + " rpm";
+  it.print(22, STRIP + 94, F.mid, INK, TextAlign::TOP_LEFT, (t + " · " + sp).c_str());
+  dotline(it, 22, STRIP + 150, W - 44 - (W > H ? NEXT_W + 12 : 0));
+  it.print(22, STRIP + 168, F.txt, INK, TextAlign::TOP_LEFT, "Clothes in, detergent in, door shut.");
+  it.print(22, STRIP + 200, F.txt, INK, TextAlign::TOP_LEFT, wash_can_start() ? "Starts straight away." : "Not ready: remote start / door");
+  Rect n = next_rect(W, H);
+  if (wash_can_start()) {
+    it.filled_rectangle(n.x, n.y, n.w, n.h, INK);
+    it.print(n.x + n.w / 2, n.y + n.h / 2, F.mid, PAPER, TextAlign::CENTER, "START");
+  } else {
+    dashed(it, n.x, n.y, n.w, n.h);
+    it.print(n.x + n.w / 2, n.y + n.h / 2, F.lbl, INK, TextAlign::CENTER, "NOT READY");
+  }
 }
 
 // ---------- Glance pages added 2026-11-19: weather now, year, life in weeks, history, world clock, biorhythm, GitHub ----------
@@ -1895,6 +2060,268 @@ inline void do_vw3(Display &it, const char *clk) {
   for (int k = 0; k < 4; k++) chip(it, rs[k], VAC_ROUTE[k][1], S.vwiz[3] == k);
 }
 
+// ---- Gold rate (22K per gram: Dubai in AED, Chennai in rupees) ----
+// Whole numbers only (decimals are hard to read on e-ink); changes are worked out from the exact prices.
+// One HA line per city: "date|today|last different price|its date|week ago|month ago|year ago|high|high date|low|low date"
+struct Gold { std::string date, lastd, hid, lod; float cur = NAN, last = NAN, wk = NAN, mo = NAN, yr = NAN, hi = NAN, lo = NAN; };
+inline Gold gold_parse(const std::string &line) {
+  Gold g;
+  auto f = split(line, '|');
+  if (f.size() < 11) return g;
+  auto num = [](const std::string &t) { return t.empty() ? NAN : (float) atof(t.c_str()); };
+  g.date = f[0]; g.cur = num(f[1]); g.last = num(f[2]); g.lastd = f[3]; g.wk = num(f[4]); g.mo = num(f[5]); g.yr = num(f[6]);
+  g.hi = num(f[7]); g.hid = f[8]; g.lo = num(f[9]); g.lod = f[10];
+  return g;
+}
+inline std::string gold_num(float v) {
+  if (std::isnan(v)) return "-";
+  // WHY: Indian digit grouping (11,465) for rupees; AED prices never reach 1,000 so they print plain
+  long n = lroundf(v);
+  std::string d = std::to_string(n), out;
+  int k = (int) d.size();
+  for (int i = 0; i < k; i++) { out += d[i]; int left = k - 1 - i; if (left > 0 && (left == 3 || (left > 3 && (left - 3) % 2 == 0))) out += ','; }
+  return out;
+}
+// "▲ +3", "▼ −38" or "0" for the change from ref to now; cur_sign puts ₹ after the sign
+inline std::string gold_chg(float now_v, float ref, bool arrow = true, const char *cur_sign = "") {
+  if (std::isnan(now_v) || std::isnan(ref)) return "-";
+  long d = lroundf(now_v - ref);
+  if (d == 0) return "0";
+  std::string s = arrow ? (d > 0 ? "▲ " : "▼ ") : "";
+  return s + (d > 0 ? "+" : "−") + cur_sign + gold_num((float) labs(d));
+}
+inline std::string gold_pct(float now_v, float ref) {
+  if (std::isnan(now_v) || std::isnan(ref) || ref == 0) return "-";
+  float p = (now_v - ref) / ref * 100.f;
+  long r = lroundf(fabsf(p));
+  if (r == 0) return "0%";
+  return std::string(p > 0 ? "▲ " : "▼ ") + std::to_string(r) + "%";
+}
+// days since 1970 for a "YYYY-MM-DD" date (-1 if it isn't one)
+inline long gold_days(const std::string &iso) {
+  if (iso.size() < 10) return -1;
+  int y = atoi(iso.substr(0, 4).c_str()), m = atoi(iso.substr(5, 2).c_str()), d = atoi(iso.substr(8, 2).c_str());
+  if (m < 1 || m > 12) return -1;
+  // WHY: the standard civil-date-to-day-number formula, so dates can be compared and weekdays found without a time library
+  y -= m <= 2;
+  long era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+}
+// "today", "3 Nov", or "Nov 2025" for a date in another year
+inline std::string gold_date(const std::string &iso, esphome::ESPTime now) {
+  if (iso.size() < 10) return "";
+  int y = atoi(iso.substr(0, 4).c_str()), m = atoi(iso.substr(5, 2).c_str()), d = atoi(iso.substr(8, 2).c_str());
+  static const char *MON[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  if (m < 1 || m > 12) return "";
+  char b[16];
+  if (now.is_valid() && y == now.year && m == now.month && d == now.day_of_month) return "today";
+  if (now.is_valid() && y != now.year) snprintf(b, sizeof(b), "%s %d", MON[m - 1], y);
+  else snprintf(b, sizeof(b), "%d %s", d, MON[m - 1]);
+  return b;
+}
+// "since yesterday", "since Fri" (last week), or "since 3 Nov": the last day the price was different
+inline std::string gold_since(const Gold &g, esphome::ESPTime now) {
+  long gap = gold_days(g.date) - gold_days(g.lastd);
+  if (gold_days(g.lastd) < 0 || gap <= 1) return "since yesterday";
+  if (gap <= 6) {
+    static const char *WD[7] = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};  // day 0 (1 Jan 1970) was a Thursday
+    return std::string("since ") + WD[gold_days(g.lastd) % 7];
+  }
+  return "since " + gold_date(g.lastd, now);
+}
+// The small box for the other city; tapping it swaps the cities
+inline Rect gold_box(int W, int H) {
+  return W > H ? Rect{W - 24 - 236, STRIP + 12, 236, 122} : Rect{24, STRIP + 166, W - 48, 100};
+}
+// 12-month ruler from low to high with a pointer at today
+inline void gold_ruler(Display &it, int x, int y, int w, const Gold &g) {
+  const int h = 22;
+  box(it, x, y, w, h, 3);
+  for (int i = x + 6; i < x + w - 4; i += 7) it.filled_rectangle(i, y + 4, 2, h - 8, INK);
+  if (std::isnan(g.hi) || std::isnan(g.lo) || std::isnan(g.cur)) return;
+  float f = g.hi > g.lo ? (g.cur - g.lo) / (g.hi - g.lo) : 1.f;
+  int px = x + 3 + (int) ((w - 6) * std::max(0.f, std::min(1.f, f)));
+  it.filled_rectangle(px - 3, y - 8, 6, h + 16, INK);
+  it.filled_triangle(px - 13, y + h + 26, px + 13, y + h + 26, px, y + h + 9, INK);
+}
+inline void page_gold(Display &it, const char *clk, esphome::ESPTime now) {
+  const int W = it.get_width(), H = it.get_height();
+  const bool L = W > H;
+  // the big part is Dubai, or Chennai after a tap on the small box
+  const bool chn = S.gold_show_chn && S.gold_chn.find('|') != std::string::npos;
+  Gold g = gold_parse(chn ? S.gold_chn : S.gold), o = gold_parse(chn ? S.gold : S.gold_chn);
+  const char *rs = chn ? "₹" : "";
+  // the tag shows when HA's line is from an earlier day (the site or the HA automation stopped)
+  int64_t old_s = 0;
+  if (now.is_valid() && g.date.size() >= 10) {
+    char today[12];
+    now.strftime(today, sizeof(today), "%Y-%m-%d");
+    if (g.date < today) old_s = 86400;
+  }
+  page_strip(it, clk, chn ? "GOLD 22K · CHENNAI" : "GOLD 22K", P_GOLD, old_s);
+  std::string cur = gold_num(g.cur), chg = gold_chg(g.cur, g.last, true, rs);
+  if (chg == "0") chg = "no change";
+  std::string since = gold_since(g, now);
+  const char *unit = chn ? "TODAY · CHENNAI · RUPEES PER GRAM" : "TODAY · DUBAI · AED PER GRAM";
+  struct Row { const char *label; float ref; std::string when; };
+  Row rows[4] = {{"1 week ago", g.wk, ""}, {"1 month ago", g.mo, ""}, {"1 year ago", g.yr, ""}, {"Year high", g.hi, gold_date(g.hid, now)}};
+  // small box: the other city
+  std::string o_name = chn ? "DUBAI 22K" : "CHENNAI 22K";
+  std::string o_price = chn ? "AED " + gold_num(o.cur) : "₹" + gold_num(o.cur);
+  std::string o_line;
+  if (!std::isnan(o.cur) && !std::isnan(o.last)) {
+    long d = lroundf(o.cur - o.last);
+    o_line = d == 0 ? "no change" : std::string(d > 0 ? "▲ " : "▼ ") + (chn ? "" : "₹") + gold_num((float) labs(d)) + " " + gold_since(o, now);
+  }
+  Rect b = gold_box(W, H);
+  if (L) {
+    it.print(24, STRIP + 8, F.sm, INK, TextAlign::TOP_LEFT, unit);
+    it.print(16, STRIP + 18, F.huge, INK, TextAlign::TOP_LEFT, cur.c_str());
+    int cx = 16 + text_w(it, F.huge, cur) + 22;
+    print_fit(it, cx, STRIP + 46, b.x - cx - 10, TextAlign::TOP_LEFT, INK, chg, {F.mid, F.lbl});
+    print_fit(it, cx + 2, STRIP + 100, b.x - cx - 10, TextAlign::TOP_LEFT, INK, since, {F.sm});
+    box(it, b.x, b.y, b.w, b.h, 3);
+    it.print(b.x + 14, b.y + 10, F.sm, INK, TextAlign::TOP_LEFT, o_name.c_str());
+    print_fit(it, b.x + 14, b.y + 32, b.w - 28, TextAlign::TOP_LEFT, INK, o_price, {F.mid, F.lbl});
+    print_fit(it, b.x + 14, b.y + 84, b.w - 28, TextAlign::TOP_LEFT, INK, o_line, {F.lbl, F.sm});
+    // year range
+    const int ry = STRIP + 168;
+    it.print(24, ry - 4, F.sm, INK, TextAlign::TOP_LEFT, "YEAR LOW");
+    it.print(24, ry + 16, F.lbl, INK, TextAlign::TOP_LEFT, gold_num(g.lo).c_str());
+    it.print(W - 24, ry - 4, F.sm, INK, TextAlign::TOP_RIGHT, "YEAR HIGH");
+    it.print(W - 24, ry + 16, F.lbl, INK, TextAlign::TOP_RIGHT, gold_num(g.hi).c_str());
+    gold_ruler(it, 132, ry + 8, W - 264, g);
+    // then and now
+    const int y0 = STRIP + 236, rh = (H - y0) / 4;
+    for (int i = 0; i < 4; i++) {
+      int y = y0 + i * rh;
+      dotline(it, 24, y, W - 48);
+      std::string lab = rows[i].label;
+      if (!rows[i].when.empty()) lab += " · " + rows[i].when;
+      print_fit(it, 24, y + rh / 2 + 2, 280, TextAlign::CENTER_LEFT, INK, lab, {F.txt, F.sm});
+      it.print(450, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_num(rows[i].ref).c_str());
+      it.print(620, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_chg(g.cur, rows[i].ref, false).c_str());
+      it.print(W - 24, y + rh / 2 + 2, F.mid, INK, TextAlign::CENTER_RIGHT, gold_pct(g.cur, rows[i].ref).c_str());
+    }
+  } else {
+    it.print(24, STRIP + 10, F.sm, INK, TextAlign::TOP_LEFT, chn ? "TODAY · CHENNAI · RS/GRAM" : "TODAY · DUBAI · AED/GRAM");
+    it.print(16, STRIP + 22, F.huge, INK, TextAlign::TOP_LEFT, cur.c_str());
+    int cx = 16 + text_w(it, F.huge, cur) + 20;
+    print_fit(it, cx, STRIP + 52, W - cx - 12, TextAlign::TOP_LEFT, INK, chg, {F.mid, F.lbl, F.sm});
+    print_fit(it, cx + 2, STRIP + 106, W - cx - 12, TextAlign::TOP_LEFT, INK, since, {F.sm});
+    box(it, b.x, b.y, b.w, b.h, 3);
+    it.print(b.x + 14, b.y + 10, F.sm, INK, TextAlign::TOP_LEFT, o_name.c_str());
+    it.print(b.x + 14, b.y + 36, F.mid, INK, TextAlign::TOP_LEFT, o_price.c_str());
+    int chx = b.x + 14 + text_w(it, F.mid, o_price) + 18;
+    print_fit(it, chx, b.y + 50, b.x + b.w - 14 - chx, TextAlign::TOP_LEFT, INK, o_line, {F.lbl, F.sm});
+    // year range
+    const int ry = STRIP + 282;
+    it.print(24, ry, F.sm, INK, TextAlign::TOP_LEFT, "12-MONTH RANGE");
+    gold_ruler(it, 24, ry + 34, W - 48, g);
+    it.print(24, ry + 84, F.lbl, INK, TextAlign::TOP_LEFT, ("Low " + gold_num(g.lo)).c_str());
+    it.print(24, ry + 116, F.sm, INK, TextAlign::TOP_LEFT, gold_date(g.lod, now).c_str());
+    it.print(W - 24, ry + 84, F.lbl, INK, TextAlign::TOP_RIGHT, ("High " + gold_num(g.hi)).c_str());
+    it.print(W - 24, ry + 116, F.sm, INK, TextAlign::TOP_RIGHT, gold_date(g.hid, now).c_str());
+    // then and now
+    const int y0 = STRIP + 430, rh = (H - y0) / 4;
+    for (int i = 0; i < 4; i++) {
+      int y = y0 + i * rh;
+      dotline(it, 24, y, W - 48);
+      std::string lab = rows[i].label;
+      if (!rows[i].when.empty()) lab += " · " + rows[i].when;
+      it.print(24, y + 6, F.sm, INK, TextAlign::TOP_LEFT, lab.c_str());
+      it.print(24, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_LEFT, gold_num(rows[i].ref).c_str());
+      it.print(310, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_RIGHT, gold_chg(g.cur, rows[i].ref, false).c_str());
+      it.print(W - 24, y + rh - 4, F.mid, INK, TextAlign::BOTTOM_RIGHT, gold_pct(g.cur, rows[i].ref).c_str());
+    }
+  }
+}
+
+
+// ---- Markets (SPY, VOO, QQQ, Nifty 50): price, today in a box, then 1 week / 1 month / 1 year ----
+struct Mk { std::string name, day; float now = NAN, prev = NAN, wk = NAN, mo = NAN, yr = NAN; bool open = false, ok = false, india = false; };
+inline Mk mk_parse(const std::string &line) {
+  Mk m;
+  auto p = split(line, ',');
+  if (p.size() < 8) return m;
+  m.india = p[0] == "^NSEI";
+  m.name = m.india ? "NIFTY 50" : p[0];
+  m.now = atof(p[1].c_str()); m.prev = atof(p[2].c_str()); m.wk = atof(p[3].c_str());
+  m.mo = atof(p[4].c_str()); m.yr = atof(p[5].c_str());
+  m.open = p[6] == "1"; m.day = p[7];
+  m.ok = m.now > 0 && m.prev > 0;
+  return m;
+}
+inline float mk_pct(float now_v, float ref) { return ref > 0 ? (now_v - ref) / ref * 100.f : NAN; }
+inline std::string mk_sgn(float p) {
+  if (std::isnan(p)) return "—";
+  long r = lroundf(fabsf(p));
+  return std::string(p >= 0 ? "+" : "−") + std::to_string(r) + "%";
+}
+inline std::string mk_price(const Mk &m) {
+  long v = lroundf(m.now);
+  if (!m.india) return "$" + std::to_string(v);
+  std::string d = std::to_string(v);
+  if (d.size() > 3) d.insert(d.size() - 3, ",");
+  return d;
+}
+inline void mk_status(Display &it, int x, int y, int w, const Mk &m) {
+  // a dot: filled = open, hollow = closed
+  it.filled_circle(x + 6, y + 8, 6, INK);
+  if (!m.open) it.filled_circle(x + 6, y + 8, 3, PAPER);
+  std::string t = std::string(m.india ? "India " : "US ") + (m.open ? "open" : "closed · " + m.day);
+  print_fit(it, x + 20, y, w - 20, TextAlign::TOP_LEFT, INK, t, {F.sm});
+}
+inline void mk_today(Display &it, int x, int y, int w, int h, const Mk &m) {
+  float p = mk_pct(m.now, m.prev);
+  bool up = !(p < 0);
+  if (up) box(it, x, y, w, h, 3); else it.filled_rectangle(x, y, w, h, INK);
+  char b[24];
+  snprintf(b, sizeof(b), "%s %.1f%%", up ? "▲" : "▼", fabsf(p));
+  print_fit(it, x + w / 2, y + h / 2, w - 8, TextAlign::CENTER, up ? INK : PAPER, b, {F.mid, F.lbl});
+}
+inline void page_markets(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  const bool L = W > H;
+  page_strip(it, clk, "MARKETS", P_MARKETS);
+  for (int i = 0; i < 4; i++) {
+    Mk m = mk_parse(S.mk[i]);
+    if (L) {
+      const int y = STRIP + 32 + i * 97;
+      hline(it, 24, y, W - 48);
+      if (i == 0) {
+        it.print(473, STRIP + 6, F.sm, INK, TextAlign::TOP_CENTER, "TODAY");
+        it.print(640, STRIP + 6, F.sm, INK, TextAlign::TOP_RIGHT, "WEEK");
+        it.print(712, STRIP + 6, F.sm, INK, TextAlign::TOP_RIGHT, "MONTH");
+        it.print(W - 24, STRIP + 6, F.sm, INK, TextAlign::TOP_RIGHT, "YEAR");
+      }
+      if (!m.ok) { it.print(24, y + 30, F.lbl, INK, TextAlign::TOP_LEFT, "no data yet"); continue; }
+      it.print(24, y + 6, F.mid, INK, TextAlign::TOP_LEFT, m.name.c_str());
+      mk_status(it, 24, y + 62, 170, m);
+      print_fit(it, 380, y + 10, 190, TextAlign::TOP_RIGHT, INK, mk_price(m), {F.big, F.mid});
+      mk_today(it, 400, y + 15, 146, 62, m);
+      it.print(640, y + 46, F.lbl, INK, TextAlign::CENTER_RIGHT, mk_sgn(mk_pct(m.now, m.wk)).c_str());
+      it.print(712, y + 46, F.lbl, INK, TextAlign::CENTER_RIGHT, mk_sgn(mk_pct(m.now, m.mo)).c_str());
+      it.print(W - 24, y + 46, F.lbl, INK, TextAlign::CENTER_RIGHT, mk_sgn(mk_pct(m.now, m.yr)).c_str());
+    } else {
+      const int y = STRIP + 6 + i * ((H - STRIP - 6) / 4);
+      hline(it, 24, y, W - 48);
+      if (!m.ok) { it.print(24, y + 30, F.lbl, INK, TextAlign::TOP_LEFT, "no data yet"); continue; }
+      it.print(24, y + 8, F.mid, INK, TextAlign::TOP_LEFT, m.name.c_str());
+      mk_status(it, 24, y + 62, 200, m);
+      print_fit(it, W - 24, y + 6, 250, TextAlign::TOP_RIGHT, INK, mk_price(m), {F.big, F.mid});
+      mk_today(it, 24, y + 104, 150, 62, m);
+      const int xr[3] = {274, 366, W - 24};
+      const char *hd[3] = {"1 WEEK", "1 MONTH", "1 YEAR"};
+      const float rf[3] = {m.wk, m.mo, m.yr};
+      for (int k = 0; k < 3; k++) {
+        it.print(xr[k], y + 135, F.lbl, INK, TextAlign::CENTER_RIGHT, mk_sgn(mk_pct(m.now, rf[k])).c_str());
+        it.print(xr[k], y + 152, F.sm, INK, TextAlign::TOP_RIGHT, hd[k]);
+      }
+    }
+  }
+}
+
 inline void draw_page(Display &it, int page, const char *clk, esphome::ESPTime now, esphome::qr_code::QrCode *qr,
                       const char *guest_ssid) {
   switch (page) {
@@ -1911,6 +2338,8 @@ inline void draw_page(Display &it, int page, const char *clk, esphome::ESPTime n
     case P_TIMER: page_timer(it, clk); break;
     case P_WIFI: page_wifi(it, clk, qr, guest_ssid); break;
     case P_PLAY: page_playing(it, clk); break;
+    case P_GOLD: page_gold(it, clk, now); break;
+    case P_MARKETS: page_markets(it, clk); break;
     default: page_today(it, now); break;
   }
 }
@@ -1927,6 +2356,10 @@ inline void draw_do(Display &it, const char *clk, esphome::ESPTime now, esphome:
     case D_VW1: do_vw1(it, clk); break;
     case D_VW2: do_vw2(it, clk); break;
     case D_VW3: do_vw3(it, clk); break;
+    case D_WASH: do_wash(it, clk); break;
+    case D_WW1: do_ww1(it, clk); break;
+    case D_WW2: do_ww2(it, clk); break;
+    case D_WW3: do_ww3(it, clk); break;
     case D_PAGE: draw_page(it, S.do_page, clk, now, qr, guest_ssid); break;
     default: do_tiles(it, clk, now); break;
   }
@@ -2035,7 +2468,10 @@ inline int shown_page() { return (S.do_mode && S.do_screen == D_PAGE) ? S.do_pag
 inline void open_do(int screen) { S.do_mode = true; S.do_screen = screen; }
 inline void do_back() {
   switch (S.do_screen) {
-    case D_ROOM: case D_DOOR: case D_VAC: case D_DISH: S.do_screen = D_HOME; break;
+    case D_ROOM: case D_DOOR: case D_VAC: case D_DISH: case D_WASH: S.do_screen = D_HOME; break;
+    case D_WW1: if (S.ww_page == 1) S.ww_page = 0; else S.do_screen = D_WASH; break;
+    case D_WW2: S.do_screen = D_WW1; break;
+    case D_WW3: S.do_screen = D_WW2; break;
     case D_DW1: S.do_screen = D_DISH; break;
     case D_VW1: S.do_screen = D_VAC; break;
     case D_VW2: S.do_screen = D_VW1; break;
@@ -2051,10 +2487,12 @@ inline void open_tile(int i) {
 }
 // Up/Down while on the Do side: step through the tile apps
 inline void do_step(int dir) {
-  int cur = 5;  // Home
-  if (S.do_screen == D_PAGE) for (int i = 0; i < 8; i++) if (TILES[i].page == S.do_page) cur = i;
-  if (S.do_screen == D_TILES) cur = dir > 0 ? -1 : 8;
-  open_tile(((cur + dir) % 8 + 8) % 8);
+  auto tl = tile_list();
+  int n = (int) tl.size(), cur = 0;
+  for (int k = 0; k < n; k++) if (TILES[tl[k]].page < 0) cur = k;  // Home
+  if (S.do_screen == D_PAGE) for (int k = 0; k < n; k++) if (TILES[tl[k]].page == S.do_page) cur = k;
+  if (S.do_screen == D_TILES) cur = dir > 0 ? -1 : n;
+  open_tile(tl[((cur + dir) % n + n) % n]);
 }
 // Short presses of the AI and Up/Down buttons
 inline void press_ai() {
@@ -2085,6 +2523,7 @@ inline Tap ha(const char *what, const std::string &target = "", const std::strin
 }
 // taps that work on a page wherever it is shown (Glance, or inside Do)
 inline bool page_tap(int page, int x, int y, int W, int H, Tap &t) {
+  if (page == P_GOLD && gold_box(W, H).hit(x, y)) { S.gold_show_chn = !S.gold_show_chn; t.kind = 1; return true; }
   if (page == P_TIMER)
     for (auto &p : timer_pads(W, H)) if (p.first.hit(x, y)) { t.kind = 4; t.value = p.second; return true; }
   if (page == P_PLAY)
@@ -2117,7 +2556,8 @@ inline Tap on_tap_do(int x, int y, int W, int H) {
   switch (S.do_screen) {
     case D_TILES: {
       auto rs = tile_rects(W, H);
-      for (int k = 0; k < 8; k++) if (rs[k].hit(x, y)) { open_tile(k); t.kind = 1; }
+      auto tl = tile_list();
+      for (int k = 0; k < (int) tl.size(); k++) if (rs[k].hit(x, y)) { open_tile(tl[k]); t.kind = 1; }
     } break;
     case D_HOME:
       for (auto &p : home_rects(W, H)) {
@@ -2130,6 +2570,7 @@ inline Tap on_tap_do(int x, int y, int W, int H) {
           else t = ha("lock");
         } else if (id == 12) { S.do_screen = D_VAC; t.kind = 1; }
         else if (id == 13) { S.do_screen = D_DISH; t.kind = 1; }
+        else if (id == 14) { S.do_screen = D_WASH; S.wash_stop_armed = false; t.kind = 1; }
         break;
       }
       break;
@@ -2216,6 +2657,48 @@ inline Tap on_tap_do(int x, int y, int W, int H) {
           t = ha("dish_start", "", (S.wiz_prog.empty() ? std::string(DISH_PROGS[0][0]) : S.wiz_prog) + "|" + DISH_WHEN[k][0]);
         }
     } break;
+    case D_WASH: {
+      auto bs = three_btns(W, H);
+      if (wash_running()) {
+        if (bs[0].hit(x, y)) { S.wash_stop_armed = false; t = ha(S.wash_state == "pause" ? "wash_resume" : "wash_pause"); }
+        else if (bs[1].hit(x, y)) {
+          // WHY: stopping a wash by accident is annoying, so the first tap only arms the button
+          if (S.wash_stop_armed) { S.wash_stop_armed = false; t = ha("wash_stop"); }
+          else { S.wash_stop_armed = true; t.kind = 1; }
+        }
+      } else if (bs[0].hit(x, y)) { if (wash_can_start()) t = ha("wash_start", "", S.wash_usual); }
+      else if (bs[1].hit(x, y)) { if (wash_can_start()) t = ha("wash_start", "", S.wash_last); }
+      else if (bs[2].hit(x, y)) { S.ww_page = 0; S.do_screen = D_WW1; t.kind = 1; }
+    } break;
+    case D_WW1: {
+      auto rs = ww_prog_rects(W, H);
+      int n = S.ww_page == 0 ? 12 : 7;
+      for (int k = 0; k < n; k++) {
+        if (!rs[k].hit(x, y)) continue;
+        if (S.ww_page == 0 && k == 11) { S.ww_page = 1; t.kind = 1; break; }
+        if (S.ww_page == 1 && k == 6) { S.ww_page = 0; t.kind = 1; break; }
+        S.ww_prog = S.ww_page == 0 ? k : 11 + k;
+        // start from the usual temperature and spin when the usual program is picked, else 30 degrees and 800 rpm
+        std::string p, tt, sp;
+        wash_split(S.wash_usual, p, tt, sp);
+        int ti = wash_index(WASH_TEMPS, 5, tt), si = wash_index(WASH_SPINS, 6, sp);
+        bool usual = p == WASH_PROGS[S.ww_prog][0] && ti >= 0 && si >= 0;
+        S.ww_temp = usual ? ti : 2;
+        S.ww_spin = usual ? si : 3;
+        S.do_screen = D_WW2; t.kind = 1;
+        break;
+      }
+    } break;
+    case D_WW2: {
+      int ly;
+      auto tr = ww2_rects(W, H, 0, ly), sr = ww2_rects(W, H, 1, ly);
+      for (int k = 0; k < 5; k++) if (tr[k].hit(x, y)) { S.ww_temp = k; t.kind = 1; }
+      for (int k = 0; k < 6; k++) if (sr[k].hit(x, y)) { S.ww_spin = k; t.kind = 1; }
+      if (next_rect(W, H).hit(x, y)) { S.do_screen = D_WW3; t.kind = 1; }
+    } break;
+    case D_WW3:
+      if (next_rect(W, H).hit(x, y) && wash_can_start()) { S.do_screen = D_WASH; t = ha("wash_start", "", ww_spec()); }
+      break;
     case D_PAGE: page_tap(S.do_page, x, y, W, H, t); break;
   }
   return t;
@@ -2234,6 +2717,9 @@ inline Tap on_tap(int x, int y, int W, int H) {
   bool dish_bar = S.dish_state == "run" || S.dish_state == "delayedstart";
   if (S.page == P_TODAY && dish_bar && today_dish_rect(W, H).hit(x, y)) {
     open_do(D_DISH); t.kind = 1; return t;
+  }
+  if (S.page == P_TODAY && !dish_bar && (S.wash_state == "run" || S.wash_state == "delayedstart") && today_dish_rect(W, H).hit(x, y)) {
+    open_do(D_WASH); t.kind = 1; return t;
   }
   // elsewhere: left third = previous page, right third = next page
   if (x < W / 3) { S.page = next_page(S.page, -1); t.kind = 1; }
@@ -2298,25 +2784,35 @@ inline int apply_flip(int rot, int flip) {
 struct Saved {
   uint32_t magic;
   int16_t page, rot, base_rot;
-  uint8_t alert, on_charger, watering;
-  float nums[10];
-  char text[1900];
+  uint8_t alert, on_charger, watering, dish_remote;
+  float nums[23];
+  char text[2800];
   int16_t gh_total, gh_days, gh_first_dow, gh_doy;
   uint8_t gh_count[371], gh_level[371];
   int64_t wx_at, gh_at;
 };
 STICKY_RTC static Saved SAVED;
-static const uint32_t SAVED_MAGIC = 0x5717C0DE;
+// WHY: a new number whenever Saved changes, so an update never reads the old layout left in RTC memory
+static const uint32_t SAVED_MAGIC = 0x5717C0E0;
+static const int SAVED_FLOATS = 23;
 inline std::string *saved_strings(int i) {
   std::string *v[] = {&S.lock_state, &S.ac_state[0], &S.ac_state[1], &S.ac_state[2], &S.ac_state[3],
                       &S.ac_state[4], &S.ac_state[5], &S.vacuum, &S.wx_cond, &S.forecast, &S.agenda,
                       &S.dish_state, &S.wash_state, &S.dish_finish, &S.wash_finish, &S.tv_state, &S.tv_app,
                       &S.tv_title, &S.sb_state, &S.alert_kind, &S.alert_title, &S.alert_detail, &S.reminders,
-                      &S.dish_door, &S.dish_selected, &S.vac_last, &S.hourly, &S.birth};
+                      &S.dish_door, &S.dish_selected, &S.vac_last, &S.hourly, &S.birth,
+                      // kept too, so the first picture after a wake is complete before HA answers
+                      &S.gold, &S.gold_chn, &S.ac_fan[0], &S.ac_fan[1], &S.ac_fan[2], &S.ac_fan[3], &S.ac_fan[4],
+                      &S.ac_fan[5], &S.dish_opt[0], &S.dish_opt[1], &S.dish_opt[2], &S.dish_opt[3], &S.dish_opt[4],
+                      // last on purpose: if the text ever fills up, only these are cut
+                      &S.mk[0], &S.mk[1], &S.mk[2], &S.mk[3]};
   return i < (int) (sizeof(v) / sizeof(v[0])) ? v[i] : nullptr;
 }
 inline float *saved_floats(int i) {
-  float *v[] = {&S.room_t, &S.room_h, &S.batt, &S.wx_t, &S.wx_h, &S.wx_wind, &S.dish_prog, &S.wash_prog, &S.tv_vol, &S.sb_vol};
+  float *v[] = {&S.room_t, &S.room_h, &S.batt, &S.wx_t, &S.wx_h, &S.wx_wind, &S.dish_prog, &S.wash_prog, &S.tv_vol, &S.sb_vol,
+                &S.ac_set[0], &S.ac_set[1], &S.ac_set[2], &S.ac_set[3], &S.ac_set[4], &S.ac_set[5],
+                &S.ac_now[0], &S.ac_now[1], &S.ac_now[2], &S.ac_now[3], &S.ac_now[4], &S.ac_now[5], &S.vac_batt};
+  static_assert(sizeof(v) / sizeof(v[0]) == SAVED_FLOATS, "Saved.nums size");
   return v[i];
 }
 inline void save_state(int rot, int base_rot) {
@@ -2327,7 +2823,8 @@ inline void save_state(int rot, int base_rot) {
   SAVED.alert = S.alert;
   SAVED.on_charger = S.on_charger;
   SAVED.watering = S.watering;
-  for (int i = 0; i < 10; i++) SAVED.nums[i] = *saved_floats(i);
+  SAVED.dish_remote = S.dish_remote;
+  for (int i = 0; i < SAVED_FLOATS; i++) SAVED.nums[i] = *saved_floats(i);
   SAVED.gh_total = S.gh_total; SAVED.gh_days = S.gh_days; SAVED.gh_first_dow = S.gh_first_dow; SAVED.gh_doy = S.gh_doy;
   SAVED.wx_at = S.wx_at; SAVED.gh_at = S.gh_at;
   memcpy(SAVED.gh_count, S.gh_count, sizeof(S.gh_count));
@@ -2353,7 +2850,8 @@ inline bool restore_state(int &rot, int &base_rot) {
   S.alert = SAVED.alert;
   S.on_charger = SAVED.on_charger;
   S.watering = SAVED.watering;
-  for (int i = 0; i < 10; i++) *saved_floats(i) = SAVED.nums[i];
+  S.dish_remote = SAVED.dish_remote;
+  for (int i = 0; i < SAVED_FLOATS; i++) *saved_floats(i) = SAVED.nums[i];
   S.gh_total = SAVED.gh_total; S.gh_days = SAVED.gh_days; S.gh_first_dow = SAVED.gh_first_dow; S.gh_doy = SAVED.gh_doy;
   S.wx_at = SAVED.wx_at; S.gh_at = SAVED.gh_at;
   memcpy(S.gh_count, SAVED.gh_count, sizeof(S.gh_count));

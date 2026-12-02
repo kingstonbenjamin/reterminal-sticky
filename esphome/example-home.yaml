@@ -29,6 +29,8 @@ substitutions:
   washer_state: sensor.washing_machine_operation_state
   washer_progress: sensor.washing_machine_programme_progress
   washer_finish: sensor.washing_machine_programme_finish_time
+  washer_remote_start: binary_sensor.washing_machine_remote_start
+  washer_door: sensor.washing_machine_door
   tv_entity: media_player.living_room_tv
   tv_label: TV
   soundbar_entity: media_player.soundbar

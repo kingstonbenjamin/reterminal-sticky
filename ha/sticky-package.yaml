@@ -3,13 +3,38 @@
 # Entity ids match example-home.yaml; change both files together.
 # In Settings > Devices > ESPHome > Sticky > Configure, tick "Allow the device to perform Home Assistant actions".
 
+# Which Glance pages the Sticky shows. Kept in HA so they can be changed while the Sticky sleeps;
+# it reads them on its next wake. New ones start off, so switch on the pages you want.
+input_boolean:
+  sticky_show_today: { name: "Sticky: show Today" }
+  sticky_show_cal: { name: "Sticky: show Calendar" }
+  sticky_show_wx: { name: "Sticky: show Weather" }
+  sticky_show_rem: { name: "Sticky: show Reminders" }
+  sticky_show_fc: { name: "Sticky: show Forecast" }
+  sticky_show_hist: { name: "Sticky: show History" }
+  sticky_show_year: { name: "Sticky: show Year" }
+  sticky_show_world: { name: "Sticky: show World clock" }
+  sticky_show_gh: { name: "Sticky: show GitHub" }
+  sticky_show_life: { name: "Sticky: show Life in weeks" }
+  sticky_show_bio: { name: "Sticky: show Biorhythm" }
+  sticky_show_timer: { name: "Sticky: show Kitchen timer" }
+  sticky_show_wifi: { name: "Sticky: show Guest Wi-Fi" }
+  sticky_show_play: { name: "Sticky: show Now playing" }
+  sticky_show_gold: { name: "Sticky: show Gold rate" }
+  sticky_show_markets: { name: "Sticky: show Markets" }
+
 input_text:
   # filled by the automations below, read by the Sticky
   sticky_agenda: { name: Sticky agenda, max: 255 }
   sticky_forecast: { name: Sticky forecast, max: 255 }
   sticky_hourly: { name: Sticky hourly, max: 255 }
   sticky_reminders: { name: Sticky reminders, max: 255 }
+  # Gold page: "date|today|yesterday|week ago|month ago|year ago|year high|high date|year low|low date|second city|second city yesterday",
+  # prices per gram from your own price sensors (e.g. a Scrape sensor with state_class measurement, read from its statistics)
+  sticky_gold: { name: Sticky gold, max: 255 }
   # set by you
+  sticky_wash_usual: { name: Sticky wash usual, max: 100, initial: 'mix|g_c_40|r_p_m_1400' }
+  sticky_wash_last: { name: Sticky wash last, max: 100, initial: 'delicates_silk|g_c_30|r_p_m_800' }
   sticky_calendars: { name: Sticky calendars, max: 255, initial: calendar.home }
   sticky_birth_date: { name: Sticky birth date, max: 10, pattern: '^(\d{4}-\d{2}-\d{2})?$' }
 
@@ -120,7 +145,7 @@ script:
     mode: queued
     max: 10
     fields:
-      what: { description: "ac_power, ac_temp, ac_mode, ac_fan, all_off, lock, unlock, vac_start, vac_start_custom, vac_dock, vac_custom, dish_select, dish_option, dish_start, dish_stop, rem_done" }
+      what: { description: "ac_power, ac_temp, ac_mode, ac_fan, all_off, lock, unlock, vac_start, vac_start_custom, vac_dock, vac_custom, dish_select, dish_option, dish_start, dish_stop, wash_start, wash_pause, wash_resume, wash_stop, rem_done" }
       target: { description: "climate entity (ACs) or option key (dish_option)" }
       value: { description: "temperature, mode, fan, program, on/off, 'program|HH:MM' or 'program|now', reminder title, 'mode|suction|mop|route'" }
     variables:
@@ -239,6 +264,49 @@ script:
               - action: select.select_option
                 target: { entity_id: select.dishwasher_active_programme }
                 data: { option: "{{ prog }}" }
+          # washer wizard (2026-12-02, UNTESTED start): value "program|temp|spin" (temp/spin may be keep); only when the washer is idle and Remote start is on
+          # WHY: same start path as the dishwasher: choosing the active programme starts it
+          - conditions:
+              - "{%- set p = value.split('|') -%}{{ what == 'wash_start' and p | length == 3 and p[0] in ['cotton','easy_care','mix','wool','delicates_silk','curtains','sport_fitness','sport_shoes','dark_wash','outdoor','plush_toy','towels','down_duvet_duvet','super_153045_super_1530','shirts_blouses','sensitive','drum_clean'] and p[1] in ['cold','g_c_20','g_c_30','g_c_40','g_c_50','g_c_60','g_c_70','g_c_90','keep'] and p[2] in ['off','r_p_m_400','r_p_m_600','r_p_m_700','r_p_m_800','r_p_m_1000','r_p_m_1200','r_p_m_1400','r_p_m_1600','keep'] }}"
+              - { condition: state, entity_id: sensor.washing_machine_operation_state, state: ready }
+              - { condition: state, entity_id: binary_sensor.washing_machine_remote_start, state: "on" }
+            sequence:
+              - variables: { p: "{{ value.split('|') }}" }
+              - action: select.select_option
+                target: { entity_id: select.washing_machine_selected_programme }
+                data: { option: "laundry_care_washer_program_{{ p[0] }}" }
+              - delay: { seconds: 3 }
+              - if: "{{ p[1] != 'keep' }}"
+                then:
+                  - action: select.select_option
+                    target: { entity_id: select.washing_machine_temperature }
+                    data: { option: "laundry_care_washer_enum_type_temperature_{{ p[1] }}" }
+                  - delay: { seconds: 1 }
+              - if: "{{ p[2] != 'keep' }}"
+                then:
+                  - action: select.select_option
+                    target: { entity_id: select.washing_machine_spin_speed }
+                    data: { option: "laundry_care_washer_enum_type_spin_speed_{{ p[2] }}" }
+                  - delay: { seconds: 1 }
+              - action: select.select_option
+                target: { entity_id: select.washing_machine_active_programme }
+                data: { option: "laundry_care_washer_program_{{ p[0] }}" }
+              # remember it for the "Same as last" tile
+              - action: input_text.set_value
+                target: { entity_id: input_text.sticky_wash_last }
+                data: { value: "{{ value }}" }
+          - conditions: "{{ what == 'wash_pause' }}"
+            sequence:
+              - action: button.press
+                target: { entity_id: button.washing_machine_pause_programme }
+          - conditions: "{{ what == 'wash_resume' }}"
+            sequence:
+              - action: button.press
+                target: { entity_id: button.washing_machine_resume_programme }
+          - conditions: "{{ what == 'wash_stop' }}"
+            sequence:
+              - action: button.press
+                target: { entity_id: button.washing_machine_stop_programme }
           # tick off a reminder on the Reminders page
           - conditions: "{{ what == 'rem_done' and value | length > 0 }}"
             sequence:

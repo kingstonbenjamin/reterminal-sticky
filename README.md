@@ -3,7 +3,7 @@
 Home Assistant firmware for the Seeed reTerminal E1005 ("Sticky"), a 7.5-inch black-and-white e-ink screen with touch, three buttons and a battery. It has two sides:
 
 - **Glance:** quiet pages anyone in the house can read from across the room: clock and the day, calendar, weather, reminders, a kitchen timer, guest Wi-Fi and a few slow ones (history, the year, world clock).
-- **Do:** big touch tiles for the person who runs the house: air conditioning per room, the front door, the robot vacuum and the dishwasher, each with a short wizard.
+- **Do:** big touch tiles for the person who runs the house: air conditioning per room, the front door, the robot vacuum, the dishwasher and the washing machine, each with a short wizard.
 
 The AI button switches sides. Do goes back to Glance on its own after 5 minutes.
 
@@ -31,6 +31,10 @@ It runs on ESPHome, talks to Home Assistant over its encrypted API, sleeps on ba
 |---|---|---|---|
 | ![Guest Wi-Fi QR code](docs/guest-wifi.png) | ![GitHub contributions](docs/github.png) | ![Do tiles](docs/do-tiles.png) | ![AC room](docs/do-ac-room.png) |
 
+| Washer | Washer: program | Washer: temperature and spin | Washer: start |
+|---|---|---|---|
+| ![Washer tile screen with Start usual and Same as last](docs/do-washer.png) | ![Washer wizard, step 1: program](docs/do-washer-program.png) | ![Washer wizard, step 2: temperature and spin](docs/do-washer-settings.png) | ![Washer wizard, step 3: start](docs/do-washer-start.png) |
+
 | Door: asks first | Dishwasher wizard | Vacuum wizard | Alert card |
 |---|---|---|---|
 | ![Unlock confirmation](docs/do-door-confirm.png) | ![Dishwasher program step](docs/do-dishwasher-wizard.png) | ![Vacuum power step](docs/do-vacuum-wizard.png) | ![Camera alert](docs/alert-camera.png) |
@@ -46,7 +50,7 @@ All screenshots come from the Mac preview with made-up example data (see [Try it
 - **One big number per page,** readable from across the room: events today, open reminders, the temperature.
 - **Page dots** in the top strip when you change page; they go away after 10 seconds so the screen stays calm.
 - **"Updated 4 h ago"** in the strip when weather or GitHub data is old, so a frozen number never looks current.
-- **Wizards with step dots:** dishwasher (program → options → start now or at 10 PM / 11 PM / midnight) and vacuum (mode → suction and mop → route, tapping a route starts it).
+- **Wizards with step dots:** washer (program → temperature and spin → start, with Start usual, Same as last, Pause and Stop; the washer only starts when it is ready and Remote start is on), dishwasher (program → options → start now or at 10 PM / 11 PM / midnight) and vacuum (mode → suction and mop → route, tapping a route starts it).
 - **The door always asks first** on the screen before unlocking.
 - **Alert cards** pushed from Home Assistant (camera, dishwasher done, timer).
 - **Each page can be switched off** in Home Assistant (a switch per page on the device page).
@@ -61,7 +65,7 @@ Sticky (ESPHome)  ── encrypted API ──▶  Home Assistant
   draws the pages                         automations: agenda, forecast, hourly weather, reminders
 ```
 
-The Sticky reads plain entities (weather, lock, vacuum, dishwasher, ACs, media players) and four short text helpers that Home Assistant automations fill (agenda, forecast, hourly weather, reminders). Every action from the Do side goes through one Home Assistant script, `sticky_do`, which refuses anything not on its list and checks every value (AC temperature 16-30, known modes and programs only).
+The Sticky reads plain entities (weather, lock, vacuum, dishwasher, washer, ACs, media players) and four short text helpers that Home Assistant automations fill (agenda, forecast, hourly weather, reminders), plus two helpers that remember your usual and last wash (`input_text.sticky_wash_usual`, `sticky_wash_last`, created by `ha/sticky-package.yaml`). Every action from the Do side goes through one Home Assistant script, `sticky_do`, which refuses anything not on its list and checks every value (AC temperature 16-30, known modes and programs only).
 
 ## Hardware
 
@@ -81,7 +85,7 @@ Keep that file private: it contains the Wi-Fi settings the Sticky had.
 
 ### 2. Home Assistant
 1. Copy `ha/sticky-package.yaml` to your Home Assistant `config/packages/sticky.yaml`, and make sure `configuration.yaml` has `homeassistant: packages: !include_dir_named packages`.
-2. Change the entity ids in it to yours (lock, vacuum, dishwasher, to-do list, weather).
+2. Change the entity ids in it to yours (lock, vacuum, dishwasher, washer, to-do list, weather).
 3. Restart Home Assistant. Set `input_text.sticky_calendars` to your calendars, comma separated (for example `calendar.home, calendar.family`), and `input_text.sticky_birth_date` (YYYY-MM-DD) if you want the Life in weeks and Biorhythm pages.
 
 ### 3. Your settings

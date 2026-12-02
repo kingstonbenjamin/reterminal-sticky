@@ -8,20 +8,22 @@ substitutions:
 packages:
   hardware: !include hardware.yaml
   home: !include my-home.yaml
-  page_today: !include { file: packages/page.yaml, vars: { key: today, name: "Show Today", icon: "mdi:calendar-today", page: P_TODAY, restore: RESTORE_DEFAULT_ON } }
-  page_cal: !include { file: packages/page.yaml, vars: { key: cal, name: "Show Calendar", icon: "mdi:calendar", page: P_CAL, restore: RESTORE_DEFAULT_ON } }
-  page_wx: !include { file: packages/page.yaml, vars: { key: wx, name: "Show Weather", icon: "mdi:weather-partly-cloudy", page: P_WX, restore: RESTORE_DEFAULT_ON } }
-  page_rem: !include { file: packages/page.yaml, vars: { key: rem, name: "Show Reminders", icon: "mdi:format-list-checks", page: P_REM, restore: RESTORE_DEFAULT_ON } }
-  page_fc: !include { file: packages/page.yaml, vars: { key: fc, name: "Show Forecast", icon: "mdi:calendar-week", page: P_FC, restore: RESTORE_DEFAULT_ON } }
-  page_hist: !include { file: packages/page.yaml, vars: { key: hist, name: "Show History", icon: "mdi:history", page: P_HIST, restore: RESTORE_DEFAULT_ON } }
-  page_year: !include { file: packages/page.yaml, vars: { key: year, name: "Show Year", icon: "mdi:calendar-clock", page: P_YEAR, restore: RESTORE_DEFAULT_ON } }
-  page_world: !include { file: packages/page.yaml, vars: { key: world, name: "Show World clock", icon: "mdi:earth", page: P_WORLD, restore: RESTORE_DEFAULT_ON } }
-  page_gh: !include { file: packages/page.yaml, vars: { key: gh, name: "Show GitHub", icon: "mdi:github", page: P_GH, restore: RESTORE_DEFAULT_ON } }
-  page_life: !include { file: packages/page.yaml, vars: { key: life, name: "Show Life in weeks", icon: "mdi:account-clock", page: P_LIFE, restore: RESTORE_DEFAULT_ON } }
-  page_bio: !include { file: packages/page.yaml, vars: { key: bio, name: "Show Biorhythm", icon: "mdi:heart-pulse", page: P_BIO, restore: RESTORE_DEFAULT_ON } }
-  page_timer: !include { file: packages/page.yaml, vars: { key: timer, name: "Show Kitchen timer", icon: "mdi:timer-outline", page: P_TIMER, restore: RESTORE_DEFAULT_ON } }
-  page_wifi: !include { file: packages/page.yaml, vars: { key: wifi, name: "Show Guest Wi-Fi", icon: "mdi:qrcode", page: P_WIFI, restore: RESTORE_DEFAULT_OFF } }
-  page_play: !include { file: packages/page.yaml, vars: { key: play, name: "Show Now playing", icon: "mdi:television-play", page: P_PLAY, restore: RESTORE_DEFAULT_ON } }
+  page_today: !include { file: packages/page.yaml, vars: { key: today, page: P_TODAY, shown: "true" } }
+  page_cal: !include { file: packages/page.yaml, vars: { key: cal, page: P_CAL, shown: "true" } }
+  page_wx: !include { file: packages/page.yaml, vars: { key: wx, page: P_WX, shown: "true" } }
+  page_rem: !include { file: packages/page.yaml, vars: { key: rem, page: P_REM, shown: "true" } }
+  page_fc: !include { file: packages/page.yaml, vars: { key: fc, page: P_FC, shown: "true" } }
+  page_hist: !include { file: packages/page.yaml, vars: { key: hist, page: P_HIST, shown: "true" } }
+  page_year: !include { file: packages/page.yaml, vars: { key: year, page: P_YEAR, shown: "true" } }
+  page_world: !include { file: packages/page.yaml, vars: { key: world, page: P_WORLD, shown: "true" } }
+  page_gh: !include { file: packages/page.yaml, vars: { key: gh, page: P_GH, shown: "true" } }
+  page_life: !include { file: packages/page.yaml, vars: { key: life, page: P_LIFE, shown: "true" } }
+  page_bio: !include { file: packages/page.yaml, vars: { key: bio, page: P_BIO, shown: "true" } }
+  page_timer: !include { file: packages/page.yaml, vars: { key: timer, page: P_TIMER, shown: "true" } }
+  page_wifi: !include { file: packages/page.yaml, vars: { key: wifi, page: P_WIFI, shown: "false" } }
+  page_play: !include { file: packages/page.yaml, vars: { key: play, page: P_PLAY, shown: "true" } }
+  page_gold: !include { file: packages/page.yaml, vars: { key: gold, page: P_GOLD, shown: "true" } }
+  page_markets: !include { file: packages/page.yaml, vars: { key: markets, page: P_MARKETS, shown: "true" } }
 
 esphome:
   name: ${device_name}
@@ -40,6 +42,7 @@ esphome:
             auto cause = esp_sleep_get_wakeup_cause();
             if (cause == ESP_SLEEP_WAKEUP_EXT1) id(wake_mask) = (uint32_t) esp_sleep_get_ext1_wakeup_status();
             id(woke_by_timer) = cause == ESP_SLEEP_WAKEUP_TIMER;
+            id(wt_kind) = cause == ESP_SLEEP_WAKEUP_TIMER ? 1 : cause == ESP_SLEEP_WAKEUP_EXT1 ? 2 : 0;
     - priority: -100
       then:
         - lambda: |-
@@ -136,7 +139,7 @@ api:
         - lambda: |-
             sticky::S.alert = false;
             sticky::open_do(sticky::D_TILES);
-            for (int d = 0; d < sticky::D_PAGE; d++)
+            for (int d = 0; d <= sticky::D_WW3; d++)
               if (screen == sticky::DO_NAMES[d]) sticky::S.do_screen = d;
             for (int p = 0; p < sticky::P_COUNT; p++)
               if (screen == sticky::PAGE_NAMES[p]) { sticky::S.do_screen = sticky::D_PAGE; sticky::S.do_page = p; }
@@ -162,6 +165,13 @@ globals:
     type: bool
     initial_value: "false"
   - id: need_partial
+    type: bool
+    initial_value: "false"
+  # WHY: taps and button presses redraw with a fast partial refresh at once; nav_dirty remembers that a full refresh is owed
+  - id: need_nav
+    type: bool
+    initial_value: "false"
+  - id: nav_dirty
     type: bool
     initial_value: "false"
   - id: last_draw
@@ -198,6 +208,18 @@ globals:
     type: uint32_t
     initial_value: "0"
   - id: woke_by_timer
+    type: bool
+    initial_value: "false"
+  # Wake timing readout (ms since the app started): first picture, Wi-Fi, HA, picture with HA data
+  - id: wt_kind
+    type: int
+    initial_value: "0"
+  - id: wt_t
+    type: uint32_t[6]
+  - id: wt_inflight
+    type: uint32_t
+    initial_value: "0"
+  - id: wt_sent
     type: bool
     initial_value: "false"
   - id: ign_ai
@@ -369,6 +391,12 @@ text_sensor:
     id: last_touch
     entity_category: diagnostic
   - platform: template
+    name: Wake timing
+    id: wake_timing
+    icon: mdi:timer-sand
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
     name: Touch status
     id: touch_status
     entity_category: diagnostic
@@ -529,12 +557,57 @@ text_sensor:
     entity_id: ${dishwasher_opt_silence}
     internal: true
     on_value: [ lambda: "sticky::S.dish_opt[4] = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_in_wash_door
+    entity_id: ${washer_door}
+    internal: true
+    on_value: [ lambda: "sticky::S.wash_door = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_in_wash_usual
+    entity_id: input_text.sticky_wash_usual
+    internal: true
+    on_value: [ lambda: "sticky::S.wash_usual = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_in_wash_last
+    entity_id: input_text.sticky_wash_last
+    internal: true
+    on_value: [ lambda: "sticky::S.wash_last = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
 
   - platform: homeassistant
     id: ha_hourly
     entity_id: input_text.sticky_hourly
     internal: true
     on_value: [ lambda: "sticky::S.hourly = x; sticky::stamp(sticky::S.wx_at, id(ha_time).now()); if (sticky::S.page == sticky::P_WX) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_gold
+    entity_id: input_text.sticky_gold
+    internal: true
+    on_value: [ lambda: "sticky::S.gold = x; if (sticky::S.page == sticky::P_GOLD) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_gold_chn
+    entity_id: input_text.sticky_gold_chennai
+    internal: true
+    on_value: [ lambda: "sticky::S.gold_chn = x; if (sticky::S.page == sticky::P_GOLD) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_mk0
+    entity_id: sensor.market_spy
+    internal: true
+    on_value: [ lambda: "sticky::S.mk[0] = x; if (sticky::S.page == sticky::P_MARKETS) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_mk1
+    entity_id: sensor.market_voo
+    internal: true
+    on_value: [ lambda: "sticky::S.mk[1] = x; if (sticky::S.page == sticky::P_MARKETS) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_mk2
+    entity_id: sensor.market_qqq
+    internal: true
+    on_value: [ lambda: "sticky::S.mk[2] = x; if (sticky::S.page == sticky::P_MARKETS) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_mk3
+    entity_id: sensor.market_nifty
+    internal: true
+    on_value: [ lambda: "sticky::S.mk[3] = x; if (sticky::S.page == sticky::P_MARKETS) id(need_partial) = true;" ]
   - platform: homeassistant
     id: ha_birth
     entity_id: input_text.sticky_birth_date
@@ -572,6 +645,11 @@ binary_sensor:
     internal: true
     on_state: [ lambda: "sticky::S.dish_remote = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
   - platform: homeassistant
+    entity_id: ${washer_remote_start}
+    id: wash_remote
+    internal: true
+    on_state: [ lambda: "sticky::S.wash_remote = x; if (sticky::S.do_mode) id(need_partial) = true;" ]
+  - platform: homeassistant
     entity_id: ${vacuum_problem}
     id: vac_problem
     internal: true
@@ -599,7 +677,7 @@ binary_sensor:
               if (id(ign_ai)) { id(ign_ai) = false; return; }
               id(ev_ai).trigger("press");
               sticky::press_ai();
-              id(need_full) = true;
+              id(need_nav) = true; id(nav_dirty) = true;
       - timing: [ ON for at most 0.8s, OFF for at most 0.4s, ON for at most 0.8s, OFF for at least 0.2s ]
         then: [ lambda: "if (id(ign_ai)) { id(ign_ai) = false; return; } id(ev_ai).trigger(\"double_press\");" ]
       - timing: [ ON for at least 1s ]
@@ -621,7 +699,7 @@ binary_sensor:
               if (id(ign_up)) { id(ign_up) = false; return; }
               id(ev_up).trigger("press");
               sticky::press_step(-1);
-              id(need_full) = true;
+              id(need_nav) = true; id(nav_dirty) = true;
       - timing: [ ON for at most 0.8s, OFF for at most 0.4s, ON for at most 0.8s, OFF for at least 0.2s ]
         then: [ lambda: "if (id(ign_up)) { id(ign_up) = false; return; } id(ev_up).trigger(\"double_press\");" ]
       - timing: [ ON for at least 1s ]
@@ -643,7 +721,7 @@ binary_sensor:
               if (id(ign_down)) { id(ign_down) = false; return; }
               id(ev_down).trigger("press");
               sticky::press_step(+1);
-              id(need_full) = true;
+              id(need_nav) = true; id(nav_dirty) = true;
       - timing: [ ON for at most 0.8s, OFF for at most 0.4s, ON for at most 0.8s, OFF for at least 0.2s ]
         then: [ lambda: "if (id(ign_down)) { id(ign_down) = false; return; } id(ev_down).trigger(\"double_press\");" ]
       - timing: [ ON for at least 1s ]
@@ -985,8 +1063,9 @@ script:
       - lambda: |-
           id(last_activity) = millis();
           auto t = sticky::on_tap(x, y, id(epd).get_width(), id(epd).get_height());
-          if (t.kind == 1 || t.kind == 5) id(need_full) = true;
-          else if (t.kind == 6) { id(ha_do).execute(t.what, t.target, t.val); id(need_full) = true; }
+          if (t.kind == 1) { id(need_nav) = true; id(nav_dirty) = true; }
+          else if (t.kind == 5) id(need_full) = true;
+          else if (t.kind == 6) { id(ha_do).execute(t.what, t.target, t.val); id(need_nav) = true; id(nav_dirty) = true; }
           else if (t.kind == 3) id(media_cmd).execute(t.value);
           else if (t.kind == 4) id(timer_cmd).execute(t.value);
 
@@ -1086,12 +1165,26 @@ script:
             rtc_gpio_pullup_en(p);
             rtc_gpio_pulldown_dis(p);
           }
+          // WHY: the motion sensor keeps sampling (accel 104 Hz, gyro 208 Hz) through deep sleep unless told to stop
+          const uint8_t off = 0;
+          id(imu)->write_register(0x10, &off, 1);  // CTRL1_XL: accelerometer off
+          id(imu)->write_register(0x11, &off, 1);  // CTRL2_G: gyroscope off
+          // WHY: Seeed's deep-sleep recipe: touch, microphone, SD card, buzzer and e-paper power held off while asleep;
+          // an unheld pin floats and the part behind it can stay powered
+          for (gpio_num_t p : {GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_38, GPIO_NUM_10, GPIO_NUM_48, GPIO_NUM_47}) {
+            gpio_reset_pin(p);
+            gpio_set_direction(p, GPIO_MODE_OUTPUT);
+            gpio_set_level(p, 0);
+            gpio_hold_en(p);
+          }
           gpio_hold_en(GPIO_NUM_45);
           gpio_hold_en(GPIO_NUM_46);
           gpio_deep_sleep_hold_en();
           sticky::S.asleep = false;
           sticky::S.do_mode = false;
           sticky::save_state(id(cur_rot), id(base_rot));
+          // WHY: settings kept in flash (page on/off) are only written every minute; write them now, before power drops
+          esphome::global_preferences->sync();
       - deep_sleep.enter: ds
 
   - id: sticky_redraw
@@ -1171,12 +1264,50 @@ interval:
           if (id(going_to_sleep)) return;
           uint32_t now = millis();
           bool busy = id(epd).is_updating();
+          // wake timing: 0 first picture starts, 1 first picture done, 2 Wi-Fi, 3 HA, 4 picture with HA data starts, 5 done
+          auto &wt = id(wt_t);
+          if (!id(wt_sent)) {
+            if (!wt[2] && esphome::wifi::global_wifi_component->is_connected()) wt[2] = now;
+            if (!wt[3] && esphome::api::global_api_server->is_connected_with_state_subscription()) wt[3] = now;
+            // WHY: the screen reports busy only once its update has begun, so a draw counts as done after 400 ms with busy off
+            if (id(wt_inflight) && !busy && now - id(wt_inflight) >= 400) {
+              if (!wt[1]) wt[1] = now; else if (wt[4] == id(wt_inflight)) wt[5] = now;
+              id(wt_inflight) = 0;
+            }
+            if ((wt[5] || now > 30000) && wt[3]) {
+              auto sec = [](uint32_t ms) { char b[12]; if (ms) snprintf(b, sizeof(b), "%.1f s", ms / 1000.0f); else snprintf(b, sizeof(b), "-"); return std::string(b); };
+              static const char *KIND[3] = {"restart", "timer wake", "button wake"};
+              std::string r = std::string(KIND[id(wt_kind)]) + " | screen starts " + sec(wt[0]) + ", first picture " + sec(wt[1]) +
+                              " | Wi-Fi " + sec(wt[2]) + " | HA " + sec(wt[3]) + " | picture with HA data " + sec(wt[5]);
+              id(wake_timing).publish_state(r);
+              id(wt_sent) = true;
+            }
+          }
+          // WHY: on a wake the first picture already shows the saved data, so the HA picture waits for HA (not for a
+          // room-temperature reading) and, once HA has sent its first burst of values, goes out at once instead of 3 s later
+          bool wake_pic = !id(wt_sent) && wt[1] && !wt[4] && now < 30000;
+          bool hold = wake_pic && (wt[3] ? now - wt[3] < 400 : now < 6000);
+          bool partial_due = id(need_partial) && !hold && now - id(last_draw) > (wake_pic ? 0 : 3000);
+          if (!busy && (id(need_full) || id(need_nav) || partial_due) && !id(wt_sent) && !id(wt_inflight)) {
+            if (!wt[0]) wt[0] = now;
+            else if (wt[1] && wt[3] && !wt[4]) wt[4] = now;
+            id(wt_inflight) = now;
+          }
           if (!busy && id(need_full)) {
             id(need_full) = false; id(need_partial) = false;
             id(sticky_redraw).execute(true);
-          } else if (!busy && id(need_partial) && now - id(last_draw) > 3000) {
+          } else if (!busy && id(need_nav)) {
+            // a tap or button press: fast partial refresh, no 3 s wait
+            id(need_nav) = false; id(need_partial) = false;
+            id(sticky_redraw).execute(false);
+          } else if (!busy && partial_due) {
             id(need_partial) = false;
             id(sticky_redraw).execute(false);
+          } else if (!busy && id(nav_dirty) && !id(need_nav) && now - id(last_activity) > 8000) {
+            // WHY: partial refreshes leave faint ghosts of the last page. On the charger a full refresh clears them 8 s after
+            // the last tap; on battery the full refresh before sleep does it
+            id(nav_dirty) = false;
+            if (sticky::S.on_charger) id(need_full) = true;
           }
   # Touch chip readout for HA while testing
   - interval: 3s
@@ -1215,19 +1346,19 @@ font:
   - file: "gfonts://Big Shoulders Display@800"
     id: f_huge
     size: 130
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’"
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’₹▲▼−"
   - file: "gfonts://Big Shoulders Display@800"
     id: f_big
     size: 66
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’"
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’₹▲▼−"
   - file: "gfonts://Big Shoulders Display@800"
     id: f_mid
     size: 46
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’"
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’₹▲▼−"
   - file: "gfonts://Big Shoulders Display@700"
     id: f_lbl
     size: 32
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’"
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°·–’₹▲▼−"
   - file: "gfonts://Atkinson Hyperlegible@400"
     id: f_txt
     size: 28

@@ -64,7 +64,7 @@
 <body>
 <main>
   <h1>Sticky</h1>
-  <p class="lead">Home Assistant on a 7.5-inch e-ink screen. Calm <b>Glance</b> pages anyone can read from across the room, and big touch <b>Do</b> tiles for the air conditioning, the door, the vacuum and the dishwasher.</p>
+  <p class="lead">Home Assistant on a 7.5-inch e-ink screen. Calm <b>Glance</b> pages anyone can read from across the room, and big touch <b>Do</b> tiles for the air conditioning, the door, the vacuum, the dishwasher and the washing machine.</p>
   <div class="links">
     <a class="main" href="#demo">Try the demo</a>
     <a href="https://github.com/kingstonbenjamin/sticky#setup">Set it up</a>
@@ -101,7 +101,7 @@
     <li><b>Two sides.</b> Glance for everyone: clock and the day, calendar, weather, reminders, timer, guest Wi-Fi and a few slow pages. Do for the person who runs the house. The AI button switches; Do goes back to Glance after 5 minutes.</li>
     <li><b>One big number per page,</b> readable across the room. Page dots appear when you change page and go away after 10 seconds.</li>
     <li><b>Honest data:</b> "Updated 4 h ago" when weather or GitHub data is old, and a NOW marker on the hourly weather.</li>
-    <li><b>Wizards with step dots</b> for the dishwasher (program, options, start time) and the vacuum (mode, power, route). The door always asks first.</li>
+    <li><b>Wizards with step dots</b> for the washer (program, temperature and spin, start), the dishwasher (program, options, start time) and the vacuum (mode, power, route). The door always asks first.</li>
     <li><b>Battery friendly:</b> deep sleep on battery, wakes on a button or every few minutes to refresh.</li>
     <li><b>Safe by design:</b> every action goes through one Home Assistant script that refuses anything not on its list.</li>
   </ul>
@@ -118,7 +118,7 @@
 var SCREENS = {
   land: {
     glance: [['today','Today'],['calendar','Calendar'],['weather','Weather'],['forecast','Forecast'],['reminders','Reminders'],['history','History'],['year','Year'],['world-clock','World clock'],['life-in-weeks','Life in weeks'],['biorhythm','Biorhythm'],['now-playing','Now playing'],['kitchen-timer','Kitchen timer'],['guest-wifi','Guest Wi-Fi'],['github','GitHub']],
-    do: [['do-tiles','Tiles'],['do-ac-room','AC room'],['do-door-confirm','Door: asks first'],['do-dishwasher-wizard','Dishwasher wizard'],['do-vacuum-wizard','Vacuum wizard']]
+    do: [['do-tiles','Tiles'],['do-ac-room','AC room'],['do-door-confirm','Door: asks first'],['do-washer','Washer'],['do-washer-program','Washer: program'],['do-washer-settings','Washer: temperature and spin'],['do-washer-start','Washer: start'],['do-dishwasher-wizard','Dishwasher wizard'],['do-vacuum-wizard','Vacuum wizard']]
   },
   port: {
     glance: [['portrait-today','Today'],['portrait-calendar','Calendar'],['portrait-weather','Weather'],['portrait-reminders','Reminders']],

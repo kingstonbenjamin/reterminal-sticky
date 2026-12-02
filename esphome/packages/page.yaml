@@ -1,17 +1,28 @@
-# One Glance page's on/off switch (shown on the Sticky tab in HA). Vars: key, name, icon, page, restore.
+# One Glance page's on/off setting. Vars: key, page, shown ("true"/"false" until HA has told the Sticky).
+# The setting lives in HA as input_boolean.sticky_show_${key} (see ha/sticky-package.yaml), so it can be changed
+# while the Sticky sleeps; the Sticky reads it on its next wake and remembers it.
+globals:
+  # WHY: kept in flash, so the first picture after a wake already skips hidden pages before HA connects
+  - id: pg_${key}
+    type: bool
+    restore_value: true
+    initial_value: "${shown}"
+
 esphome:
   on_boot:
     - priority: -50
       then:
-        - lambda: sticky::S.page_on[sticky::${page}] = id(sw_${key}).state;
+        - lambda: sticky::S.page_on[sticky::${page}] = id(pg_${key});
 
-switch:
-  - platform: template
-    id: sw_${key}
-    name: ${name}
-    icon: ${icon}
-    optimistic: true
-    restore_mode: ${restore}
-    entity_category: config
-    on_turn_on: [ lambda: "sticky::S.page_on[sticky::${page}] = true;" ]
-    on_turn_off: [ lambda: "sticky::S.page_on[sticky::${page}] = false; if (sticky::S.page == sticky::${page}) { sticky::S.page = sticky::next_page(sticky::S.page, 1); id(need_full) = true; }" ]
+binary_sensor:
+  - platform: homeassistant
+    id: ha_pg_${key}
+    entity_id: input_boolean.sticky_show_${key}
+    internal: true
+    # WHY: HA's first value after each wake counts too; by default ESPHome only acts on later changes
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          id(pg_${key}) = x;
+          sticky::S.page_on[sticky::${page}] = x;
+          if (!x && sticky::S.page == sticky::${page}) { sticky::S.page = sticky::next_page(sticky::S.page, 1); id(need_full) = true; }

@@ -11,6 +11,8 @@ esphome:
         - lambda: |-
             gpio_hold_dis(GPIO_NUM_45);
             gpio_hold_dis(GPIO_NUM_46);
+            // touch power/reset, mic, SD, buzzer and e-paper power, held off during sleep (go_sleep in sticky.yaml)
+            for (gpio_num_t p : {GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_38, GPIO_NUM_10, GPIO_NUM_48, GPIO_NUM_47}) gpio_hold_dis(p);
             gpio_deep_sleep_hold_dis();
         - output.turn_on: pwr_hold
         - output.turn_on: pwr_lock
@@ -44,12 +46,14 @@ i2c:
   - id: i2c_main
     sda: GPIO1
     scl: GPIO0
-    scan: true
+    # WHY: a bus scan at start-up is for debugging only; after deep sleep the touch chip is still unpowered here,
+    # so every address waits for a timeout (about 11 s before the first picture)
+    scan: false
     frequency: 100kHz
   - id: i2c_touch
     sda: GPIO3
     scl: GPIO2
-    scan: true
+    scan: false
     frequency: 100kHz
 
 output:
