@@ -9,7 +9,7 @@ The AI button switches sides. Do goes back to Glance on its own after 5 minutes.
 
 ![Today, Weather, Calendar, Reminders, Do tiles and the dishwasher wizard](docs/overview.png)
 
-**[Try the demo](https://kingstonbenjamin.github.io/sticky/)**: press the buttons and tap the screen edges, like on the real Sticky.
+**[Try the demo](https://kingstonbenjamin.github.io/reterminal-sticky/)**: press the buttons and tap the screen edges, like on the real Sticky.
 
 It runs on ESPHome, talks to Home Assistant over its encrypted API, sleeps on battery and wakes on a button press or every few minutes to refresh.
 
@@ -95,8 +95,6 @@ cp example-home.yaml my-home.yaml           # your entities, rooms, cities, time
 cp secrets.example.yaml secrets.yaml        # Wi-Fi, API key, OTA password
 python3 art/build_history.py                # builds history_data.h (downloads 366 Wikipedia pages once)
 ```
-In `secrets.yaml`, replace the `api_key` placeholder with a valid base64 key (the placeholder is not valid base64 and the build fails). Make one with `openssl rand -base64 32`.
-
 `my-home.yaml` and `secrets.yaml` are git-ignored. Up to 6 ACs and 5 cities; city time zones are POSIX strings (the comments show examples). For the history page you can pick your own topics: copy `art/history_topics.example.json` to `art/history_topics.json` and change it. If you don't want history at all, run `python3 art/build_history.py --empty`.
 
 ### 4. Build and flash
