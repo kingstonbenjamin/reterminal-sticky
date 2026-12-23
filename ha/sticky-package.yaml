@@ -260,7 +260,7 @@ script:
               - action: select.select_option
                 target: { entity_id: select.dishwasher_active_programme }
                 data: { option: "{{ prog }}" }
-          # washer wizard (2026-12-02, UNTESTED start): value "program|temp|spin" (temp/spin may be keep); only when the washer is idle and Remote start is on
+          # washer wizard (2026-12-02, start confirmed on the real washer): value "program|temp|spin" (temp/spin may be keep); only when the washer is idle and Remote start is on
           # WHY: same start path as the dishwasher: choosing the active programme starts it
           - conditions:
               - "{%- set p = value.split('|') -%}{{ what == 'wash_start' and p | length == 3 and p[0] in ['cotton','easy_care','mix','wool','delicates_silk','curtains','sport_fitness','sport_shoes','dark_wash','outdoor','plush_toy','towels','down_duvet_duvet','super_153045_super_1530','shirts_blouses','sensitive','drum_clean'] and p[1] in ['cold','g_c_20','g_c_30','g_c_40','g_c_50','g_c_60','g_c_70','g_c_90','keep'] and p[2] in ['off','r_p_m_400','r_p_m_600','r_p_m_700','r_p_m_800','r_p_m_1000','r_p_m_1200','r_p_m_1400','r_p_m_1600','keep'] }}"
