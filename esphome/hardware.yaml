@@ -11,6 +11,8 @@ esphome:
         - lambda: |-
             gpio_hold_dis(GPIO_NUM_45);
             gpio_hold_dis(GPIO_NUM_46);
+            gpio_hold_dis(GPIO_NUM_39);
+            gpio_reset_pin(GPIO_NUM_39);
             // touch power/reset, mic, SD, buzzer and e-paper power, held off during sleep (go_sleep in sticky.yaml)
             for (gpio_num_t p : {GPIO_NUM_42, GPIO_NUM_41, GPIO_NUM_38, GPIO_NUM_10, GPIO_NUM_48, GPIO_NUM_47}) gpio_hold_dis(p);
             gpio_deep_sleep_hold_dis();

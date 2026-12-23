@@ -22,6 +22,7 @@ packages:
   page_timer: !include { file: packages/page.yaml, vars: { key: timer, page: P_TIMER, shown: "true" } }
   page_wifi: !include { file: packages/page.yaml, vars: { key: wifi, page: P_WIFI, shown: "false" } }
   page_play: !include { file: packages/page.yaml, vars: { key: play, page: P_PLAY, shown: "true" } }
+  page_garden: !include { file: packages/page.yaml, vars: { key: garden, page: P_GARDEN, shown: "true" } }
   page_markets: !include { file: packages/page.yaml, vars: { key: markets, page: P_MARKETS, shown: "true" } }
 
 esphome:
@@ -578,6 +579,26 @@ text_sensor:
     internal: true
     on_value: [ lambda: "sticky::S.hourly = x; sticky::stamp(sticky::S.wx_at, id(ha_time).now()); if (sticky::S.page == sticky::P_WX) id(need_partial) = true;" ]
   - platform: homeassistant
+    id: ha_garden_1
+    entity_id: input_text.sticky_garden_1
+    internal: true
+    on_value: [ lambda: "sticky::S.garden[0] = x; if (sticky::S.page == sticky::P_GARDEN) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_garden_2
+    entity_id: input_text.sticky_garden_2
+    internal: true
+    on_value: [ lambda: "sticky::S.garden[1] = x; if (sticky::S.page == sticky::P_GARDEN) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_garden_3
+    entity_id: input_text.sticky_garden_3
+    internal: true
+    on_value: [ lambda: "sticky::S.garden[2] = x; if (sticky::S.page == sticky::P_GARDEN) id(need_partial) = true;" ]
+  - platform: homeassistant
+    id: ha_garden_4
+    entity_id: input_text.sticky_garden_4
+    internal: true
+    on_value: [ lambda: "sticky::S.garden[3] = x; if (sticky::S.page == sticky::P_GARDEN) id(need_partial) = true;" ]
+  - platform: homeassistant
     id: ha_mk0
     entity_id: sensor.market_spy
     internal: true
@@ -613,6 +634,16 @@ binary_sensor:
           sticky::S.on_charger = x;
           id(last_activity) = millis();
           id(need_partial) = true;
+  - platform: gpio
+    name: Charge status
+    id: charge_stat
+    entity_category: diagnostic
+    pin:
+      number: GPIO40
+      mode:
+        input: true
+        pullup: true
+      inverted: true
   - platform: homeassistant
     entity_id: ${watering_1}
     id: water1
@@ -797,6 +828,15 @@ switch:
     optimistic: true
     restore_mode: ALWAYS_OFF
     entity_category: diagnostic
+  - platform: template
+    id: sw_charge_enable
+    name: Charge enable
+    icon: mdi:battery-charging
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: diagnostic
+    turn_on_action: [ output.turn_on: charge_enable ]
+    turn_off_action: [ output.turn_off: charge_enable ]
 
 select:
   - platform: template

@@ -50,10 +50,10 @@ static Pictures PIC;
 
 // ---------- pages ----------
 enum Page { P_TODAY = 0, P_CAL, P_WX, P_FC, P_REM, P_TIMER, P_HIST, P_YEAR, P_WORLD, P_GH, P_LIFE, P_BIO, P_WIFI, P_PLAY,
-                P_MARKETS, P_COUNT };
+                P_GARDEN, P_MARKETS, P_COUNT };
 static const char *PAGE_NAMES[P_COUNT] = {"Today", "Calendar", "Weather", "Forecast", "Reminders", "Timer", "History",
                                           "Year", "World clock", "GitHub", "Life in weeks", "Biorhythm", "Wi-Fi", "Playing",
-                                          "Markets"};
+                                          "Garden", "Markets"};
 
 // ---------- Do side (the AI button flips Glance <-> Do) ----------
 // D_PAGE shows one of the Glance pages inside Do, with a back arrow.
@@ -65,7 +65,7 @@ static const char *DO_NAMES[] = {"Tiles", "Home", "AC room", "Door", "Vacuum", "
 
 // ---------- state fed from Home Assistant and the device ----------
 struct State {
-  bool page_on[P_COUNT] = {true, true, true, true, true, true, true, true, true, true, true, true, false, true, true};
+  bool page_on[P_COUNT] = {true, true, true, true, true, true, true, true, true, true, true, true, false, true, true, true};
   int page = P_TODAY;
 
   // Do side
@@ -143,6 +143,7 @@ struct State {
   // Glance extras
   std::string hourly;   // "HH,t,h,w;..." next 12 hours
   std::string birth;    // "YYYY-MM-DD" from input_datetime.sticky_birth_date
+  std::string garden[4];  // input_text.sticky_garden_1..4, one line each on the Garden page
   std::string mk[4];  // input_text-free: sensor.market_spy / voo / qqq / nifty, 'SYM,now,prev,1w,1m,1y,open,Day' (Markets page)
   std::string ha_lost_at;  // time Home Assistant went away, empty while connected
   int gh_total = -1, gh_days = 0, gh_first_dow = 0, gh_doy = -1;
@@ -247,6 +248,7 @@ inline bool page_available(int p) {
   if (!S.page_on[p]) return false;
   if (p == P_GH && !CFG.github) return false;
   if (p == P_PLAY) return playing();
+  if (p == P_GARDEN) { for (auto &g : S.garden) if (!g.empty() && g != "unknown" && g != "unavailable") return true; return false; }
   if (p == P_MARKETS) return S.mk[0].find(',') != std::string::npos || S.mk[1].find(',') != std::string::npos || S.mk[2].find(',') != std::string::npos || S.mk[3].find(',') != std::string::npos;
   // WHY: Glance skips Calendar and Reminders while they have nothing to show; their Do tiles still open them
   if (p == P_CAL || p == P_REM) return has_content(p);
@@ -2144,6 +2146,20 @@ inline void page_markets(Display &it, const char *clk) {
   }
 }
 
+// ---------- Glance: Garden page (lines come from HA input_text.sticky_garden_1..4) ----------
+inline void page_garden(Display &it, const char *clk) {
+  const int W = it.get_width(), H = it.get_height();
+  page_strip(it, clk, "GARDEN", P_GARDEN);
+  const int top = STRIP + 10, rh = (H - top - 10) / 4;
+  for (int i = 0; i < 4; i++) {
+    int cy = top + i * rh + rh / 2;
+    std::string t = S.garden[i];
+    if (t.empty() || t == "unknown" || t == "unavailable") t = "-";
+    print_fit(it, 22, cy, W - 44, TextAlign::CENTER_LEFT, INK, t, {F.mid, F.lbl, F.txt});
+    if (i < 3) dotline(it, 18, top + (i + 1) * rh - 2, W - 36);
+  }
+}
+
 inline void draw_page(Display &it, int page, const char *clk, esphome::ESPTime now, esphome::qr_code::QrCode *qr,
                       const char *guest_ssid) {
   switch (page) {
@@ -2160,6 +2176,7 @@ inline void draw_page(Display &it, int page, const char *clk, esphome::ESPTime n
     case P_TIMER: page_timer(it, clk); break;
     case P_WIFI: page_wifi(it, clk, qr, guest_ssid); break;
     case P_PLAY: page_playing(it, clk); break;
+    case P_GARDEN: page_garden(it, clk); break;
     case P_MARKETS: page_markets(it, clk); break;
     default: page_today(it, now); break;
   }
